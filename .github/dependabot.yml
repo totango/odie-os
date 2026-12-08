@@ -17,10 +17,8 @@ version: 2
 
 updates:
   # ── npm, via pnpm ─────────────────────────────────────────────────────────────────────────
-  # One entry at "/": the workspace has a single root lockfile, and Dependabot discovers every
-  # packages/* manifest plus the pnpm-workspace.yaml catalog from there. Don't add
-  # `directories: ["/packages/*"]` -- the sub-packages have no lockfile of their own, and
-  # entries for one ecosystem may not overlap.
+  # The root entry covers workspace manifests and their shared pnpm-workspace.yaml catalog.
+  # Do not add individual workspace packages; they have no lockfiles of their own.
   - package-ecosystem: "npm"
     directory: "/"
     schedule:
@@ -147,6 +145,14 @@ updates:
         update-types: ["minor", "patch"]
         patterns:
           - "*"
+
+  # The session image installs its own lockfile outside the workspace. Image version pins
+  # must be changed together with the build arguments; only request security updates here.
+  - package-ecosystem: "npm"
+    directory: "/packages/gatekeeper-sessions/pi-image"
+    schedule:
+      interval: "monthly"
+    open-pull-requests-limit: 0
 
   # ── GitHub Actions ────────────────────────────────────────────────────────────────────────
   # "/" covers .github/workflows. SHA pins and their trailing `# v4` comments are both updated.

@@ -1,6 +1,6 @@
 ipykernel
 dill
-mcp>=2,<3
+mcp>=2.2,<3
 nest-asyncio
 tyro
 requests
