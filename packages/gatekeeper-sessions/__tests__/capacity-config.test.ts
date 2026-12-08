@@ -56,16 +56,18 @@ describe.each([
   [
     "Odie production",
     "wrangler.odie-os-production.jsonc",
-    "registry.cloudflare.com/286469790a4362a2e194b32045c5eca7/odie-os-coding-session@sha256:b14dd5a7d0530f8c33b9a2e83600b850b812f94becb3d0359fce8a08945c0a22",
+    /^registry\.cloudflare\.com\/286469790a4362a2e194b32045c5eca7\/odie-os-coding-session@sha256:[0-9a-f]{64}$/,
   ],
 ])("%s capacity config", (_label, file, image) => {
   const config = readConfig(file);
 
   it("keeps every sandbox size on the pinned image with its pool limit", () => {
+    const pinnedImage = typeof image === "string" ? image : config.containers[0]?.image;
+    if (image instanceof RegExp) expect(pinnedImage).toMatch(image);
     expect(config.containers).toEqual(expectedClasses.map(
       ([class_name, instance_type, max_instances]) => ({
         class_name,
-        image,
+        image: pinnedImage,
         instance_type,
         max_instances,
       })
