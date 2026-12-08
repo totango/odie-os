@@ -119,8 +119,10 @@ RUN test "$(node --version)" = "v${NODE_VERSION}" \
       rm -r "$dist/bundle" && mkdir "$dist/bundle" && ln -s ../cli.js "$dist/bundle/cli.js" || exit 1; \
     done \
     && ln -s ../rpc-entry.js /opt/odie-pi/node_modules/@earendil-works/pi-coding-agent/dist/bundle/rpc-entry.js \
-    && ln -s /opt/odie-pi/node_modules/.bin/pi /usr/local/bin/pi \
-    && ln -s /opt/odie-pi/node_modules/.bin/prime-agent /usr/local/bin/prime-agent \
+    && for cli in pi prime-agent; do \
+      printf '#!/bin/sh\nexec /opt/odie-pi/node_modules/.bin/%s "$@"\n' "$cli" > "/usr/local/bin/$cli" && \
+      chmod 0755 "/usr/local/bin/$cli" || exit 1; \
+    done \
     && ln -sf /opt/odie-pi/node_modules/opencode-linux-x64/bin/opencode /usr/local/bin/opencode \
     && opencode --version \
     && test "$(node -p "require('/opt/odie-pi/node_modules/opencode-ai/package.json').version")" = "$OPENCODE_VERSION" \
