@@ -31,18 +31,17 @@ export default defineConfig({
       "build:app": {
         command: "node build-app.mjs",
         dependsOn: ["clean:error-reporting-artifacts"],
-        input: [
-          { auto: true },
-          { pattern: "!**/dist-app/**", base: "workspace" },
-          { pattern: "!**/src/generated/**", base: "workspace" },
-          // Wrangler's scratch bundles are randomly named, so without this a `pnpm dev-server` run
-          // guarantees a miss on the next one.
-          { pattern: "!**/.wrangler/**", base: "workspace" },
-        ],
-        output: ["dist-app/**", "src/generated/app.txt"],
-        // Read via `loadEnv` in vite.app.config.ts and baked into the bundle, so it belongs in the
-        // fingerprint.
-        env: ["VITE_FRONTEND_ERROR_REPORTING"],
+        cache: {
+          input: [
+            { auto: true },
+            { pattern: "!**/dist-app/**", base: "workspace" },
+            { pattern: "!**/src/generated/**", base: "workspace" },
+            // Wrangler's randomly named scratch bundles would invalidate the next cache lookup.
+            { pattern: "!**/.wrangler/**", base: "workspace" },
+          ],
+          output: ["dist-app/**", "src/generated/app.txt"],
+          env: ["VITE_FRONTEND_ERROR_REPORTING"],
+        },
       },
       // The same build unminified, run by the `pnpm dev-server` pre-flight. The app watcher cannot
       // skip its own initial build, so the pre-flight's output is rebuilt regardless; matching the
@@ -55,14 +54,16 @@ export default defineConfig({
       "build:app:dev": {
         command: "node build-app.mjs --dev",
         dependsOn: ["clean:error-reporting-artifacts"],
-        input: [
-          { auto: true },
-          { pattern: "!**/dist-app/**", base: "workspace" },
-          { pattern: "!**/src/generated/**", base: "workspace" },
-          { pattern: "!**/.wrangler/**", base: "workspace" },
-        ],
-        output: ["src/generated/app.txt"],
-        env: ["VITE_FRONTEND_ERROR_REPORTING"],
+        cache: {
+          input: [
+            { auto: true },
+            { pattern: "!**/dist-app/**", base: "workspace" },
+            { pattern: "!**/src/generated/**", base: "workspace" },
+            { pattern: "!**/.wrangler/**", base: "workspace" },
+          ],
+          output: ["src/generated/app.txt"],
+          env: ["VITE_FRONTEND_ERROR_REPORTING"],
+        },
       },
       "typecheck:app": {
         command: "tsc -p tsconfig.app.json && tsc -p tsconfig.vite.json",

@@ -36,18 +36,17 @@ const runConfig = {
       build: {
         command: ['tsc', 'tsc -p tsconfig.vite.json', 'NODE_ENV=production vite build'],
         dependsOn: ['clean:dist'],
-        env: ['VITE_*'],
-        input: [
-          { auto: true },
-          ownDist,
-          // Wrangler's scratch bundles are randomly named, and tracking reaches past the package
-          // that owns the task, so any sibling that ran `wrangler dev` guarantees a miss here on the
-          // next run -- vp reported one as `'bundle-1434329262.js' added in
-          // 'packages/workshop-backend/.wrangler/tmp'`. Workspace-wide for that reason; `build:app`
-          // and the shared `test` task exclude the same tree.
-          { pattern: '!**/.wrangler/**', base: 'workspace' } as const,
-        ],
-        output: ['dist/**'],
+        cache: {
+          env: ['VITE_*'],
+          input: [
+            { auto: true },
+            ownDist,
+            // Tracking reaches sibling packages, whose randomly named Wrangler scratch bundles
+            // would otherwise invalidate this cache entry.
+            { pattern: '!**/.wrangler/**', base: 'workspace' } as const,
+          ],
+          output: ['dist/**'],
+        },
       },
       test: vitestTask('vitest run', [ownDist]),
     },
