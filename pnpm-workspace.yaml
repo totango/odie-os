@@ -5,6 +5,9 @@ packages:
 # needing to hand edit a bunch of different package.json files.
 catalog:
   '@cloudflare/vitest-pool-workers': ^0.22.0
+  # Resolve the optional tooling peers against workspace Vitest, not Vite+'s bundled Vitest.
+  '@vitest/browser-preview': 4.1.12
+  '@vitest/ui': 4.1.12
   capnweb: ^0.12.0
   # Exact: pinned in lockstep with capnweb (declared as a >=0.7.0 peer)
   capnweb-validate: 0.3.0

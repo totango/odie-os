@@ -24,12 +24,15 @@
   },
   "devDependencies": {
     "@types/node": "26.1.0",
+    "@vitest/browser-preview": "catalog:",
+    "@vitest/ui": "catalog:",
     "aws4fetch": "^1.0.20",
     "jsonc-parser": "^3.3.1",
     "typescript": "catalog:",
     "typescript6": "npm:typescript@6.0.3",
-    "vite": "7.3.6",
+    "vite": "catalog:",
     "vite-plus": "catalog:",
+    "vitest": "catalog:",
     "wrangler": "catalog:"
   }
 }
