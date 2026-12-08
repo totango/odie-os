@@ -395,7 +395,7 @@ packages:
         optional: true
 
   '@howlerops/valhalla@https://github.com/howlerops/valhalla/archive/835b6b7958865c4a79d11d951efecbd2d6264c24.tar.gz':
-    resolution: {tarball: https://github.com/howlerops/valhalla/archive/835b6b7958865c4a79d11d951efecbd2d6264c24.tar.gz}
+    resolution: {integrity: sha512-l21mLmL3no8UG48eqPFE4git+OFyCgzYDA32W/kmaK3knXtf9lZzrXCQwKJw0zhEX8MJDAXifYvNC7cq5ENzwA==, tarball: https://github.com/howlerops/valhalla/archive/835b6b7958865c4a79d11d951efecbd2d6264c24.tar.gz}
     version: 0.3.0
     engines: {node: '>=22.19.0'}
     hasBin: true
@@ -1207,23 +1207,23 @@ packages:
     engines: {node: '>=16.20.0'}
 
   prime-agent-ai@https://pub-728493de92a943e2a9b2d17b4719f318.r2.dev/releases/v0.9.4/prime-agent-ai-0.9.4.tgz:
-    resolution: {tarball: https://pub-728493de92a943e2a9b2d17b4719f318.r2.dev/releases/v0.9.4/prime-agent-ai-0.9.4.tgz}
+    resolution: {integrity: sha512-SHIPQO/BR6kF9qWAZF1nNYrHovuydthVQzNeVYOstxqRtLLEkhSCosTxa+8xloqAQVXz3wgp80W8jb0mIrAl7w==, tarball: https://pub-728493de92a943e2a9b2d17b4719f318.r2.dev/releases/v0.9.4/prime-agent-ai-0.9.4.tgz}
     version: 0.9.4
     engines: {node: '>=20.0.0'}
     hasBin: true
 
   prime-agent-core@https://pub-728493de92a943e2a9b2d17b4719f318.r2.dev/releases/v0.9.4/prime-agent-core-0.9.4.tgz:
-    resolution: {tarball: https://pub-728493de92a943e2a9b2d17b4719f318.r2.dev/releases/v0.9.4/prime-agent-core-0.9.4.tgz}
+    resolution: {integrity: sha512-EuBbUyWa0H/yo/I8k4siXBp7FaI2ErGLyt2bJZgLP8dWwtnwJ1ikjLBoB1lB83icGW9Zoza20Mrn3cP36VsfMA==, tarball: https://pub-728493de92a943e2a9b2d17b4719f318.r2.dev/releases/v0.9.4/prime-agent-core-0.9.4.tgz}
     version: 0.9.4
     engines: {node: '>=20.0.0'}
 
   prime-agent-tui@https://pub-728493de92a943e2a9b2d17b4719f318.r2.dev/releases/v0.9.4/prime-agent-tui-0.9.4.tgz:
-    resolution: {tarball: https://pub-728493de92a943e2a9b2d17b4719f318.r2.dev/releases/v0.9.4/prime-agent-tui-0.9.4.tgz}
+    resolution: {integrity: sha512-eVvdFSDENLCgimpBx8E78w7d1jNTuEqPm6/QoTjzUurm83SSsGDtDzBTUreHu1zt//9m1O7f44C97ScmgfHfKg==, tarball: https://pub-728493de92a943e2a9b2d17b4719f318.r2.dev/releases/v0.9.4/prime-agent-tui-0.9.4.tgz}
     version: 0.9.4
     engines: {node: '>=20.0.0'}
 
   prime-agent@https://pub-728493de92a943e2a9b2d17b4719f318.r2.dev/releases/v0.9.4/prime-agent-0.9.4.tgz:
-    resolution: {tarball: https://pub-728493de92a943e2a9b2d17b4719f318.r2.dev/releases/v0.9.4/prime-agent-0.9.4.tgz}
+    resolution: {integrity: sha512-6FWCvTiS3+o2yX3NWTVQSlPNP0RHhatuoKsl3ZesCn8SvagSuDQ1aCiP7omzKh15AXXPa03BFkrAL+Oo5UuPEw==, tarball: https://pub-728493de92a943e2a9b2d17b4719f318.r2.dev/releases/v0.9.4/prime-agent-0.9.4.tgz}
     version: 0.9.4
     engines: {node: '>=22.8.0'}
     hasBin: true
