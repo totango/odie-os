@@ -2660,7 +2660,7 @@ export class UserDurableObject extends DurableObject<Cloudflare.Env> {
       try {
         let vendorDescriptionPromise = vendorDescriptions.get(record.vendorId);
         if (!vendorDescriptionPromise) {
-          vendorDescriptionPromise = vendor.describe().catch(err => {
+          vendorDescriptionPromise = Promise.resolve<VendorDescription>(vendor.describe()).catch(err => {
             vendorDescriptions.delete(record.vendorId);
             throw err;
           });

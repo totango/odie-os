@@ -27,8 +27,10 @@ export type GlobWithBase = {
 /** The subset of a Vite+ task this factory produces. */
 export type VitestTask = {
   command: string | string[]
-  input: (GlobWithBase | { auto: boolean })[]
-  output: (GlobWithBase | { auto: boolean })[]
+  cache: {
+    input: (GlobWithBase | { auto: boolean })[]
+    output: (GlobWithBase | { auto: boolean })[]
+  }
 }
 
 /** A Vite+ config carrying a `run.tasks` map. */
@@ -87,8 +89,10 @@ export function vitestTask(
   const exclusions = [...VITEST_SCRATCH_EXCLUSIONS, ...extraExclusions]
   return {
     command,
-    input: [{ auto: true }, ...exclusions],
-    output: [{ auto: true }, ...exclusions],
+    cache: {
+      input: [{ auto: true }, ...exclusions],
+      output: [{ auto: true }, ...exclusions],
+    },
   }
 }
 

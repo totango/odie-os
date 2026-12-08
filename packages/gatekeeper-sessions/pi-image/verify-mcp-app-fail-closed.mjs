@@ -13,9 +13,11 @@ assert.equal(
 
 // The package has no public hook that carries an iframe resource/binding into MCP request headers.
 // Pin the reviewed dispatch ordering too: the trusted host visibility guard must run before the
-// first client.callTool dispatch. This image-build canary reads the exact installed pinned source.
+// ordinary and task-aware dispatches. This image-build canary reads the exact installed source.
 const uiServer = await readFile(`${packageRoot}/ui-server.ts`, "utf8");
 const guard = uiServer.indexOf("if (!isUiToolCallableByApp(uiVisibility))");
-const dispatch = uiServer.indexOf("connection.client.callTool");
+const ordinaryDispatch = uiServer.indexOf("callToolPausingForElicitation(conn.client");
+const taskDispatch = uiServer.indexOf("callToolViaTaskSession(conn.taskSession");
 assert.ok(guard >= 0, "pi-mcp-adapter iframe visibility guard is missing");
-assert.ok(dispatch > guard, "pi-mcp-adapter dispatch occurs before the iframe visibility guard");
+assert.ok(ordinaryDispatch > guard, "pi-mcp-adapter dispatch occurs before the iframe visibility guard");
+assert.ok(taskDispatch > guard, "pi-mcp-adapter task dispatch occurs before the iframe visibility guard");

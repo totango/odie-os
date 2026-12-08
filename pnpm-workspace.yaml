@@ -15,16 +15,33 @@ catalog:
   typescript: 7.0.2
   # Exact, not ranged: the transform has to stay on esbuild. Oxc does not lower the Stage-3
   # decorators capnweb-validate's `@validateRpc()` relies on (cloudflare/workers-sdk#12626).
-  vite: 7.3.6
-  vite-plus: ^0.3.1
-  vitest: ^4.1.11
+  vite: 7.3.7
+  vite-plus: ^1.5.1
+  vitest: 4.1.12
   wrangler: ^4.131.1
+
+packageExtensions:
+  # Keep the workspace runner's optional tools local to Vitest 4. Vite+ ships Vitest 5.
+  'vitest@4.1.12':
+    dependencies:
+      '@vitest/browser-preview': 4.1.12
+      '@vitest/ui': 4.1.12
 
 overrides:
   # Vitest peers can resolve vite@latest, so the version is pinned rather than ranged. Points at the
   # catalog so this and the manifests can't disagree: a catalog only covers what a workspace
   # manifest declares itself, and the override is what reaches vite as somebody else's peer.
   vite: "catalog:"
+  # Security floors for transitive dependencies, including exact pins in Miniflare and Monaco.
+  dompurify@<3.5.0: 3.5.0
+  hono@<4.13.16: 4.13.16
+  seroval@<1.6.11: 1.6.11
+  sharp@<0.35.5: 0.35.5
+  source-map-js@<1.2.2: 1.2.2
+  terser@<5.51.3: 5.51.3
+  undici@7.0.0 - 7.30.0: 7.30.1
+  # Keep Zod 4 unified with the peer version required by Kumo and the AI SDKs.
+  zod@4: 4.6.6
   # minimumReleaseAge gates direct deps but not these two, so pin them to the last
   # mature release (CI verifies every lockfile entry against the release-age policy):
   # - @types/node arrives as an optional vite/vitest peer resolved to `latest`.

@@ -9,7 +9,7 @@ ARG PNPM_PACKAGE_MANAGER=pnpm@10.22.0+sha512.bf049efe995b28f527fd2b41ae0474ce291
 ARG REPOSITORY_PNPM_PACKAGE_MANAGER=pnpm@11.17.0+sha512.cca3cea332ad254bb84145f966d19f4879615210346fc92c79a047f23a0d7b3cca3c3792f0076ba1f1831d277efbcf0a9119b31a9a60eca7fb3d6231f331ef72
 ARG OPENCODE_VERSION=1.18.30
 ARG PI_VERSION=0.85.1
-ARG PI_MCP_ADAPTER_VERSION=2.33.0
+ARG PI_MCP_ADAPTER_VERSION=5.2.0
 ARG PRIME_AGENT_VERSION=0.9.4
 ARG VALHALLA_VERSION=0.3.0
 ARG CODE_SERVER_VERSION=4.133.0
@@ -51,7 +51,7 @@ ADD --checksum=sha256:207c80dd995e103c271fae8c8ffb8528d86c15ab0c4eef1be23ba1792e
     /tmp/vscode-rust-analyzer.vsix
 
 COPY --from=uv /uv /uvx /bin/
-COPY pi-image/package.json pi-image/package-lock.json pi-image/build-valhalla-opencode.mjs \
+COPY pi-image/package.json pi-image/pnpm-lock.yaml pi-image/.npmrc pi-image/build-valhalla-opencode.mjs \
     pi-image/verify-mcp-app-fail-closed.mjs pi-image/prime-runtime-smoke.py /opt/odie-pi/
 COPY pi-image/prime-kernel-requirements.txt /opt/odie-prime-agent/requirements.txt
 
@@ -104,7 +104,8 @@ RUN test "$(node --version)" = "v${NODE_VERSION}" \
     && test "$(node -p 'process.arch')" = "x64" \
     && test "$(uname -m)" = "x86_64" \
     && for command in ps pgrep pkill setsid stdbuf timeout tail tee flock du df truncate jq curl git bash tini; do command -v "$command" >/dev/null; done \
-    && npm ci --prefix /opt/odie-pi --ignore-scripts \
+    && pnpm --dir /opt/odie-pi install --frozen-lockfile --ignore-scripts --store-dir /tmp/odie-pi-store \
+    && rm -rf /tmp/odie-pi-store \
     && test ! -e /opt/odie-pi/node_modules/zeromq/script/install.js \
     && UV_PYTHON_INSTALL_DIR=/opt/odie-prime-agent/python uv python install 3.11.14 \
     && UV_PYTHON_INSTALL_DIR=/opt/odie-prime-agent/python uv venv --python 3.11.14 /opt/odie-prime-agent/kernel-venv \
@@ -113,8 +114,15 @@ RUN test "$(node --version)" = "v${NODE_VERSION}" \
     && /opt/odie-prime-agent/kernel-venv/bin/python -m IPython -c 'import ipykernel, rlm, rlm.mcp; assert 6 * 7 == 42' \
     && /opt/odie-prime-agent/kernel-venv/bin/python /opt/odie-pi/prime-runtime-smoke.py \
     && node /opt/odie-pi/build-valhalla-opencode.mjs \
-    && ln -s /opt/odie-pi/node_modules/@earendil-works/pi-coding-agent/dist/cli.js /usr/local/bin/pi \
-    && ln -s /opt/odie-pi/node_modules/prime-agent/dist/bundle/cli.js /usr/local/bin/prime-agent \
+    # Keep the published CLI/RPC paths, but don't run the embedded copies of overridden dependencies.
+    && for dist in /opt/odie-pi/node_modules/@earendil-works/pi-coding-agent/dist /opt/odie-pi/node_modules/prime-agent/dist; do \
+      rm -r "$dist/bundle" && mkdir "$dist/bundle" && ln -s ../cli.js "$dist/bundle/cli.js" || exit 1; \
+    done \
+    && ln -s ../rpc-entry.js /opt/odie-pi/node_modules/@earendil-works/pi-coding-agent/dist/bundle/rpc-entry.js \
+    && for cli in pi prime-agent; do \
+      printf '#!/bin/sh\nexec /opt/odie-pi/node_modules/.bin/%s "$@"\n' "$cli" > "/usr/local/bin/$cli" && \
+      chmod 0755 "/usr/local/bin/$cli" || exit 1; \
+    done \
     && ln -sf /opt/odie-pi/node_modules/opencode-linux-x64/bin/opencode /usr/local/bin/opencode \
     && opencode --version \
     && test "$(node -p "require('/opt/odie-pi/node_modules/opencode-ai/package.json').version")" = "$OPENCODE_VERSION" \

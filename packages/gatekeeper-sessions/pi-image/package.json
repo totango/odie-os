@@ -1,6 +1,7 @@
 {
   "name": "odie-os-coding-session-image",
   "private": true,
+  "packageManager": "pnpm@10.22.0+sha512.bf049efe995b28f527fd2b41ae0474ce29186f7edcb3bf545087bd61fbbebb2bf75362d1307fda09c2d288e1e499787ac12d4fcb617a974718a6051f2eee741c",
   "dependencies": {
     "@earendil-works/pi-agent-core": "0.85.1",
     "@earendil-works/pi-ai": "0.85.1",
@@ -10,9 +11,19 @@
     "@earendil-works/pi-telemetry": "0.85.1",
     "@earendil-works/pi-tui": "0.85.1",
     "@howlerops/valhalla": "https://github.com/howlerops/valhalla/archive/835b6b7958865c4a79d11d951efecbd2d6264c24.tar.gz",
-    "pi-mcp-adapter": "2.33.0",
+    "pi-mcp-adapter": "5.2.0",
     "prime-agent": "https://pub-728493de92a943e2a9b2d17b4719f318.r2.dev/releases/v0.9.4/prime-agent-0.9.4.tgz",
     "typebox": "1.3.7",
     "opencode-ai": "1.18.30"
+  },
+  "pnpm": {
+    "overrides": {
+      "@earendil-works/pi-coding-agent>minimatch": "11.0.11",
+      "@earendil-works/pi-coding-agent>undici": "8.12.4",
+      "get-uri@6.0.5>basic-ftp": "6.2.6",
+      "prime-agent>extract-zip": "npm:@electron-internal/extract-zip@1.0.11",
+      "prime-agent>glob": "14.0.8",
+      "prime-agent>minimatch": "11.0.11"
+    }
   }
 }
