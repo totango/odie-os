@@ -5,12 +5,13 @@ settings:
   excludeLinksFromLockfile: false
 
 overrides:
+  cross-spawn@7.0.0 - 7.1.0: 7.1.1
   '@earendil-works/pi-coding-agent>minimatch': 11.0.11
   '@earendil-works/pi-coding-agent>undici': 8.12.4
+  get-uri@6.0.5>basic-ftp: 6.2.6
   prime-agent>extract-zip: npm:@electron-internal/extract-zip@1.0.11
   prime-agent>glob: 14.0.8
   prime-agent>minimatch: 11.0.11
-  get-uri@6.0.5>basic-ftp: 6.2.6
 
 importers:
 
@@ -394,7 +395,7 @@ packages:
         optional: true
 
   '@howlerops/valhalla@https://github.com/howlerops/valhalla/archive/835b6b7958865c4a79d11d951efecbd2d6264c24.tar.gz':
-    resolution: {integrity: sha512-l21mLmL3no8UG48eqPFE4git+OFyCgzYDA32W/kmaK3knXtf9lZzrXCQwKJw0zhEX8MJDAXifYvNC7cq5ENzwA==, tarball: https://github.com/howlerops/valhalla/archive/835b6b7958865c4a79d11d951efecbd2d6264c24.tar.gz}
+    resolution: {tarball: https://github.com/howlerops/valhalla/archive/835b6b7958865c4a79d11d951efecbd2d6264c24.tar.gz}
     version: 0.3.0
     engines: {node: '>=22.19.0'}
     hasBin: true
@@ -760,12 +761,8 @@ packages:
   color-name@1.1.4:
     resolution: {integrity: sha512-dOy+3AuW3a2wNbZHIuMZpTcgjGuLU/uBL/ubcZF9OXbDo8ff4O8yVp5Bf0efS8uEoYo5q4Fx7dY9OgQGXgAsQA==}
 
-  cross-spawn@7.0.6:
-    resolution: {integrity: sha512-uV2QOWP2nWzsy2aMp8aRibhi9dlzF5Hgh5SHaB9OiTGEyDTiJJyx0uy51QXdyWbtAHNua4XJzUKca3OzKUd3vA==}
-    engines: {node: '>= 8'}
-
-  cross-spawn@7.1.2:
-    resolution: {integrity: sha512-8BPK2r+sKWC8sDinRwLwrFMq2lXTBBwzYYEB9LiCznfMurOi4FOvQflq3XOLGG+HPdMSVpe+k/s96+AtDEOgPg==}
+  cross-spawn@7.1.1:
+    resolution: {integrity: sha512-5C1f5EJPk6MZcJQRmWrfv8T5Vo+9H/OIZTOJdrTAZlmQDeMdmZxMQD6IHJMkvmF253SajbDvJ8UHJy3xjj9tyA==}
     engines: {node: '>= 8'}
 
   data-uri-to-buffer@4.0.1:
@@ -1210,23 +1207,23 @@ packages:
     engines: {node: '>=16.20.0'}
 
   prime-agent-ai@https://pub-728493de92a943e2a9b2d17b4719f318.r2.dev/releases/v0.9.4/prime-agent-ai-0.9.4.tgz:
-    resolution: {integrity: sha512-SHIPQO/BR6kF9qWAZF1nNYrHovuydthVQzNeVYOstxqRtLLEkhSCosTxa+8xloqAQVXz3wgp80W8jb0mIrAl7w==, tarball: https://pub-728493de92a943e2a9b2d17b4719f318.r2.dev/releases/v0.9.4/prime-agent-ai-0.9.4.tgz}
+    resolution: {tarball: https://pub-728493de92a943e2a9b2d17b4719f318.r2.dev/releases/v0.9.4/prime-agent-ai-0.9.4.tgz}
     version: 0.9.4
     engines: {node: '>=20.0.0'}
     hasBin: true
 
   prime-agent-core@https://pub-728493de92a943e2a9b2d17b4719f318.r2.dev/releases/v0.9.4/prime-agent-core-0.9.4.tgz:
-    resolution: {integrity: sha512-EuBbUyWa0H/yo/I8k4siXBp7FaI2ErGLyt2bJZgLP8dWwtnwJ1ikjLBoB1lB83icGW9Zoza20Mrn3cP36VsfMA==, tarball: https://pub-728493de92a943e2a9b2d17b4719f318.r2.dev/releases/v0.9.4/prime-agent-core-0.9.4.tgz}
+    resolution: {tarball: https://pub-728493de92a943e2a9b2d17b4719f318.r2.dev/releases/v0.9.4/prime-agent-core-0.9.4.tgz}
     version: 0.9.4
     engines: {node: '>=20.0.0'}
 
   prime-agent-tui@https://pub-728493de92a943e2a9b2d17b4719f318.r2.dev/releases/v0.9.4/prime-agent-tui-0.9.4.tgz:
-    resolution: {integrity: sha512-eVvdFSDENLCgimpBx8E78w7d1jNTuEqPm6/QoTjzUurm83SSsGDtDzBTUreHu1zt//9m1O7f44C97ScmgfHfKg==, tarball: https://pub-728493de92a943e2a9b2d17b4719f318.r2.dev/releases/v0.9.4/prime-agent-tui-0.9.4.tgz}
+    resolution: {tarball: https://pub-728493de92a943e2a9b2d17b4719f318.r2.dev/releases/v0.9.4/prime-agent-tui-0.9.4.tgz}
     version: 0.9.4
     engines: {node: '>=20.0.0'}
 
   prime-agent@https://pub-728493de92a943e2a9b2d17b4719f318.r2.dev/releases/v0.9.4/prime-agent-0.9.4.tgz:
-    resolution: {integrity: sha512-6FWCvTiS3+o2yX3NWTVQSlPNP0RHhatuoKsl3ZesCn8SvagSuDQ1aCiP7omzKh15AXXPa03BFkrAL+Oo5UuPEw==, tarball: https://pub-728493de92a943e2a9b2d17b4719f318.r2.dev/releases/v0.9.4/prime-agent-0.9.4.tgz}
+    resolution: {tarball: https://pub-728493de92a943e2a9b2d17b4719f318.r2.dev/releases/v0.9.4/prime-agent-0.9.4.tgz}
     version: 0.9.4
     engines: {node: '>=22.8.0'}
     hasBin: true
@@ -1790,7 +1787,7 @@ snapshots:
       '@earendil-works/pi-tui': 0.85.1
       '@silvia-odwyer/photon-node': 0.3.4
       chalk: 5.6.2
-      cross-spawn: 7.0.6
+      cross-spawn: 7.1.1
       diff: 8.0.4
       grok-mermaid: 0.2.2
       highlight.js: 10.7.3
@@ -1977,7 +1974,7 @@ snapshots:
   '@modelcontextprotocol/client@2.3.1':
     dependencies:
       '@modelcontextprotocol/core': 2.3.1
-      cross-spawn: 7.1.2
+      cross-spawn: 7.1.1
       eventsource: 3.0.7
       eventsource-parser: 3.1.1
       jose: 6.3.1
@@ -2220,13 +2217,7 @@ snapshots:
 
   color-name@1.1.4: {}
 
-  cross-spawn@7.0.6:
-    dependencies:
-      path-key: 3.1.1
-      shebang-command: 2.0.0
-      which: 2.0.2
-
-  cross-spawn@7.1.2:
+  cross-spawn@7.1.1:
     dependencies:
       path-key: 3.1.1
       shebang-command: 2.0.0
@@ -2631,7 +2622,7 @@ snapshots:
       '@typesafe-ai/sdk': 0.6.0
       ajv: 8.20.0
       ajv-formats: 3.0.1(ajv@8.20.0)
-      cross-spawn: 7.1.2
+      cross-spawn: 7.1.1
       open: 10.2.0
       quickjs-wasi: 3.6.2
       recheck: 4.6.0-beta.3
