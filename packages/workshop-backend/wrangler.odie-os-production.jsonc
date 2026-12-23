@@ -45,7 +45,7 @@
     "DISABLE_PASSWORD_AUTH": "true",
     "REQUIRED_HEALTHY_CONNECTIONS": "odie_kg",
     "TEAM_PI_CODEX_ONLY": "true",
-    "ODIE_PRIVATE_EGRESS": "off"
+    "ODIE_PRIVATE_EGRESS": "on"
   },
   "vpc_services": [
     { "binding": "CODEX_LB", "service_id": "01a2a400-3546-7a90-a18d-0b2ecece985e", "remote": true }
