@@ -775,6 +775,15 @@ describe("Team PI Codex routing", () => {
       expect((bindingFetch.mock.calls[0]![0] as Request).redirect).toBe("manual");
     });
 
+    it("rejects a redirect from codex-lb instead of following it", async () => {
+      bindingFetch.mockImplementationOnce(async () => new Response(null, {
+        status: 307, headers: { location: "http://codex.odie.internal/internal/drain" },
+      }));
+      await expect(makeTeamPiCodexFetch(TOTANGO_INITIATOR, PRIVATE)(privateUrl, { method: "POST", body: "{}" }))
+          .rejects.toThrow("does not follow redirects");
+      expect(bindingFetch).toHaveBeenCalledOnce();
+    });
+
     it("refuses any other codex-lb path or host before calling the binding", async () => {
       const forward = makeTeamPiCodexFetch(TOTANGO_INITIATOR, PRIVATE);
       for (const url of [

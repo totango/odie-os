@@ -766,6 +766,17 @@ describe("coding session asynchronous startup", () => {
       });
     });
 
+    it("still accepts a sandbox on a custom configured relay path, and ignores an unparseable one", async () => {
+      const { policy, binding } = privatePolicy();
+      policy.env.TEAM_PI_CODEX_BASE_URL = "https://team-pi.example.test/custom/odie";
+      const custom = await policy.forwardTeamPiCodexRequest(new Request(
+        "https://team-pi.example.test/custom/odie/codex/responses", { method: "POST", body: "{}" }));
+      expect(custom.status).toBe(200);
+      expect(binding.fetch.mock.calls[0]![0]).toBe("http://codex.odie.internal/backend-api/codex/responses");
+      policy.env.TEAM_PI_CODEX_BASE_URL = "disabled";
+      expect((await policy.forwardTeamPiCodexRequest(new Request(sandboxUrl, { method: "POST", body: "{}" }))).status).toBe(200);
+    });
+
     it("refuses other codex-lb paths and oversized bodies before calling the binding", async () => {
       const { policy, binding, publicFetch } = privatePolicy();
       for (const url of [

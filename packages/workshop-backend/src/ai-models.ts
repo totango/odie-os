@@ -479,13 +479,18 @@ export function makeTeamPiCodexFetch(
         if (request.url !== PRIVATE_CODEX_RESPONSES_URL) {
           throw new Error("Team PI Codex private egress only allows POST /backend-api/codex/responses.");
         }
-        return await streamTeamPiCodexResponse(await innerFetch(new Request(request.url, {
+        const response = await innerFetch(new Request(request.url, {
           method: "POST",
           headers: privateCodexHeaders(transport.apiKey),
           body: bodyBytes,
           redirect: "manual",
           signal: networkController.signal,
-        })));
+        }));
+        if (response.status >= 300 && response.status < 400) {
+          await response.body?.cancel();
+          throw new Error("Team PI Codex private egress does not follow redirects.");
+        }
+        return await streamTeamPiCodexResponse(response);
       }
       const timestamp = Date.now().toString();
       const bodySha256 = await sha256Hex(bodyBytes);

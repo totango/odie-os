@@ -729,6 +729,11 @@ export class CodingSessionPolicy extends DurableObject<Env> {
     // In private mode the relay variable is never parsed; the legacy URL sandboxes may still use
     // is the fixed production relay route.
     const baseUrl = privateEgress ? undefined : required(this.env.TEAM_PI_CODEX_BASE_URL, "TEAM_PI_CODEX_BASE_URL");
+    // A configured relay path stays an incoming alias in private mode; an unparseable one is ignored.
+    let relayAlias: URL | undefined;
+    if (privateEgress && this.env.TEAM_PI_CODEX_BASE_URL) {
+      try { relayAlias = new URL("codex/responses", ensureTrailingSlash(this.env.TEAM_PI_CODEX_BASE_URL)); } catch { /* unused relay setting */ }
+    }
     const secret = privateEgress ? undefined : required(this.env.TEAM_PI_CODEX_HMAC_SECRET, "TEAM_PI_CODEX_HMAC_SECRET");
     const apiKey = privateEgress ? required(this.env.CODEX_LB_API_KEY, "CODEX_LB_API_KEY") : undefined;
     const binding = privateEgress ? this.env.CODEX_LB : undefined;
@@ -738,7 +743,7 @@ export class CodingSessionPolicy extends DurableObject<Env> {
     // both accepted whichever egress is active, so neither the deploy nor a flag flip strands them.
     const url = new URL(request.url);
     const sandboxUrl = new URL(REQUEST_BUILD_MODEL_URL);
-    const allowed = [sandboxUrl, expected].some(target =>
+    const allowed = [sandboxUrl, expected, relayAlias].some(target =>
       target !== undefined && url.origin === target.origin && url.pathname === target.pathname);
     if (request.method !== "POST" || !allowed) {
       return new Response("Codex request is not allowed.", { status: 403 });
