@@ -398,7 +398,7 @@ export class ProductFeedbackSandbox extends CodingSessionSandbox {
 /** Dedicated restricted class on the existing pinned Sandbox SDK; no ordinary-session handlers are changed. */
 export class RequestBuildSandbox extends CodingSessionSandbox {
   override enableInternet = false;
-  override allowedHosts = ["github.com", PRIVATE_CODEX_HOST, ...REQUEST_BUILD_DEPENDENCY_HOSTS];
+  override allowedHosts = ["github.com", PRIVATE_CODEX_HOST, LEGACY_TEAM_PI_RELAY_HOST, ...REQUEST_BUILD_DEPENDENCY_HOSTS];
 }
 
 // Assignment must invoke Container's inherited static setter, which installs these handlers in the
@@ -688,7 +688,8 @@ export class CodingSessionPolicy extends DurableObject<Env> {
     try { await this.#assertRequestBuildCurrent(build); } catch { return new Response("Build egress denied.", { status: 403 }); }
     const url = new URL(request.url);
     if (url.protocol !== "https:" || url.username || url.password || url.port || url.hash) return new Response("Build egress denied.", { status: 403 });
-    if (url.href === REQUEST_BUILD_MODEL_URL) return this.forwardTeamPiCodexRequest(request);
+    // Builds started before AI-6073 still address the relay URL; both go through the same model gate.
+    if (url.href === REQUEST_BUILD_MODEL_URL || url.href === REQUEST_BUILD_RELAY_URL) return this.forwardTeamPiCodexRequest(request);
     if (url.hostname === "github.com") {
       const allowed = request.method === "GET" && url.pathname === "/totango/odie-os.git/info/refs" && url.search === "?service=git-upload-pack" ||
         request.method === "POST" && url.pathname === "/totango/odie-os.git/git-upload-pack" && !url.search;
@@ -725,12 +726,14 @@ export class CodingSessionPolicy extends DurableObject<Env> {
     const build = policy.requestBuild;
     if (build) await this.#assertRequestBuildCurrent(build);
     const privateEgress = privateEgressEnabled(this.env);
-    const baseUrl = privateEgress ? this.env.TEAM_PI_CODEX_BASE_URL : required(this.env.TEAM_PI_CODEX_BASE_URL, "TEAM_PI_CODEX_BASE_URL");
+    // In private mode the relay variable is never parsed; the legacy URL sandboxes may still use
+    // is the fixed production relay route.
+    const baseUrl = privateEgress ? undefined : required(this.env.TEAM_PI_CODEX_BASE_URL, "TEAM_PI_CODEX_BASE_URL");
     const secret = privateEgress ? undefined : required(this.env.TEAM_PI_CODEX_HMAC_SECRET, "TEAM_PI_CODEX_HMAC_SECRET");
     const apiKey = privateEgress ? required(this.env.CODEX_LB_API_KEY, "CODEX_LB_API_KEY") : undefined;
     const binding = privateEgress ? this.env.CODEX_LB : undefined;
     if (privateEgress && !binding) throw new Error("CODEX_LB is not configured.");
-    const expected = baseUrl ? new URL("codex/responses", ensureTrailingSlash(baseUrl)) : undefined;
+    const expected = new URL(baseUrl ? new URL("codex/responses", ensureTrailingSlash(baseUrl)) : REQUEST_BUILD_RELAY_URL);
     // The virtual sandbox URL and the relay URL that sandboxes created before AI-6073 still use are
     // both accepted whichever egress is active, so neither the deploy nor a flag flip strands them.
     const url = new URL(request.url);
@@ -768,7 +771,7 @@ export class CodingSessionPolicy extends DurableObject<Env> {
       }
     }
     if (build) {
-      if (!binding && expected!.href !== REQUEST_BUILD_RELAY_URL) return new Response("Build relay is not configured.", { status: 503 });
+      if (!binding && expected.href !== REQUEST_BUILD_RELAY_URL) return new Response("Build relay is not configured.", { status: 503 });
       try {
         body = new TextEncoder().encode(boundedBuildModelPayload(body, build.intent.policy));
         const decision = await this.env.WORKSHOP_TOOLS.authorizeRequestBuild(build.owner, {
@@ -788,7 +791,7 @@ export class CodingSessionPolicy extends DurableObject<Env> {
       ? await binding.fetch(PRIVATE_CODEX_RESPONSES_URL, {
         method: "POST", headers: privateCodexHeaders(apiKey!), body, redirect: "manual", ...(signal ? { signal } : {}),
       })
-      : await this.#fetchTeamPiRelay(expected!, secret!, policy.owner.email, request.headers, body, signal);
+      : await this.#fetchTeamPiRelay(expected, secret!, policy.owner.email, request.headers, body, signal);
     if (build) {
       const bytes = await readBoundedBody(response.body, build.intent.policy.outputBytes);
       if (!bytes || response.status >= 300 && response.status < 400) return new Response("Build model response rejected.", { status: 502 });
@@ -3824,12 +3827,14 @@ function assertRuntimeConfigured(env: Env, runtime: CodingSessionRuntime): void 
   required(env.TEAM_PI_CODEX_HMAC_SECRET, "TEAM_PI_CODEX_HMAC_SECRET");
 }
 
-/** Sandbox-facing Codex base URL, present only when the selected egress is configured. */
+/**
+ * Sandbox-facing Codex base URL, present only when the selected egress is configured. With the flag
+ * off sandboxes keep the relay URL itself, so rolling back to a Worker without the virtual-host
+ * handler cannot strand them.
+ */
 function sandboxCodexBaseUrl(env: Env): string | undefined {
-  const configured = privateEgressEnabled(env)
-    ? env.CODEX_LB && env.CODEX_LB_API_KEY
-    : env.TEAM_PI_CODEX_BASE_URL;
-  return configured ? PRIVATE_CODEX_SANDBOX_BASE_URL : undefined;
+  if (!privateEgressEnabled(env)) return env.TEAM_PI_CODEX_BASE_URL;
+  return env.CODEX_LB && env.CODEX_LB_API_KEY ? PRIVATE_CODEX_SANDBOX_BASE_URL : undefined;
 }
 
 function opencodeEnvironment(

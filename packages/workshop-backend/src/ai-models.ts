@@ -397,9 +397,11 @@ export function makeTeamPiCodexFetch(
   if (!isTeamPiCodexUserId(user, env)) {
     throw new Error("Team PI Codex models require a @totango.com user email initiator.");
   }
-  const innerFetch: FetchFunction = downstream ?? (transport.kind === "private"
+  // The private bearer key must only ever travel over the CODEX_LB binding, so a caller's fetch
+  // override cannot replace it there.
+  const innerFetch: FetchFunction = transport.kind === "private"
       ? (input, init) => transport.binding.fetch(input, init)
-      : globalThis.fetch);
+      : downstream ?? globalThis.fetch;
   const clientRequestId = crypto.randomUUID();
   return (async (input: RequestInfo | URL, init?: RequestInit) => {
     const request = new Request(input, init);
@@ -481,6 +483,7 @@ export function makeTeamPiCodexFetch(
           method: "POST",
           headers: privateCodexHeaders(transport.apiKey),
           body: bodyBytes,
+          redirect: "manual",
           signal: networkController.signal,
         })));
       }

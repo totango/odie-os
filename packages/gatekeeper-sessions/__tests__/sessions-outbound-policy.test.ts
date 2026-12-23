@@ -47,6 +47,7 @@ it("isolates request-build outbound handlers from ordinary and feedback classes"
   expect(sandbox.enableInternet).toBe(false);
   expect(sandbox.allowedHosts).not.toContain("workshop-mcp.internal");
   expect(sandbox.allowedHosts).toContain("codex.odie.internal");
+  expect(sandbox.allowedHosts).toContain("team-pi-proxy.unison.totango.com");
   expect(RequestBuildSandbox.outboundByHost).toEqual({"*": expect.any(Function)});
   expect(CodingSessionSandbox.outboundByHost).not.toHaveProperty("*");
 });

@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import type { ClassifiedTool } from "@gadgets/mcp-shared/tools";
 import { withClient, type ConnectionAccount } from "@gadgets/mcp-shared/connection";
+import { McpCallNotDispatchedError } from "@gadgets/mcp-shared/client";
 import {
   applyJarvisToolPolicy,
   hasJarvisConfiguration,
@@ -70,7 +71,7 @@ describe("ODIE_PRIVATE_EGRESS", () => {
     expect(readJarvisConfig(privateEnv())?.endpoint).toBe(endpoint);
     expect(readJarvisConfig(privateEnv({ JARVIS_MCP: undefined }))).toBeNull();
     expect(hasJarvisConfiguration(privateEnv({ JARVIS_MCP: undefined }))).toBe(false);
-    expect(() => jarvisConnectionEnv(privateEnv({ JARVIS_MCP: undefined }))).toThrow("JARVIS_MCP is not configured");
+    expect(() => jarvisConnectionEnv(privateEnv({ JARVIS_MCP: undefined }))).toThrow(McpCallNotDispatchedError);
   });
 
   it("sends MCP requests over the binding as plain HTTP to the same path", async () => {
@@ -78,10 +79,10 @@ describe("ODIE_PRIVATE_EGRESS", () => {
     const publicFetch = vi.spyOn(globalThis, "fetch");
     try {
       await withClient(jarvisConnectionEnv(privateEnv()), account, endpoint, async () => undefined);
+      expect(publicFetch).not.toHaveBeenCalled();
     } finally {
       publicFetch.mockRestore();
     }
-    expect(publicFetch).not.toHaveBeenCalled();
     expect(mcpServer.mock.calls.map(([url, init]) => [String(url), init.method])).toEqual([
       ["http://jarvis.example.com/api/jarvis/mcp", "POST"],
       ["http://jarvis.example.com/api/jarvis/mcp", "POST"],

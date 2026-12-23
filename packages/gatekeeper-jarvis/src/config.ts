@@ -2,6 +2,7 @@ import type { SupportedResource } from "@gadgets/workshop-shared/gatekeeper";
 import type { ClassifiedTool, ServerTrust } from "@gadgets/mcp-shared/tools";
 import { sameEndpoint } from "@gadgets/mcp-shared/scope";
 import type { ConnectionEnv } from "@gadgets/mcp-shared/connection";
+import { McpCallNotDispatchedError } from "@gadgets/mcp-shared/client";
 import { privateEgressEnabled } from "@gadgets/workshop-shared/private-egress";
 import { JARVIS_ALLOWED_TOOLS, type JarvisAllowedTool } from "./policy-types.js";
 export { JARVIS_ALLOWED_TOOLS, type JarvisAllowedTool } from "./policy-types.js";
@@ -74,7 +75,8 @@ export function readJarvisConfig(env: Env): JarvisConfig | null {
 export function jarvisConnectionEnv<E extends Env>(env: E): E & ConnectionEnv {
   if (!privateEgressEnabled(env)) return env;
   const binding = env.JARVIS_MCP;
-  if (!binding) throw new Error("JARVIS_MCP is not configured.");
+  // Nothing was sent, so an approved action must stay retryable rather than outcome-unknown.
+  if (!binding) throw new McpCallNotDispatchedError("JARVIS_MCP is not configured.");
   return {
     ...env,
     MCP_TRANSPORT: {

@@ -735,7 +735,7 @@ describe("coding session asynchronous startup", () => {
         ODIE_PRIVATE_EGRESS: "on",
         CODEX_LB: binding,
         CODEX_LB_API_KEY: "codex-lb-key",
-        TEAM_PI_CODEX_BASE_URL: "https://team-pi.example.test/api/odie",
+        TEAM_PI_CODEX_BASE_URL: "disabled",
       });
       return { ...created, binding, publicFetch: vi.spyOn(globalThis, "fetch") };
     }
@@ -743,7 +743,7 @@ describe("coding session asynchronous startup", () => {
     it("forwards over the CODEX_LB binding with only allowlisted headers and no session-id", async () => {
       const { policy, binding, publicFetch } = privatePolicy();
       const body = new TextEncoder().encode(JSON.stringify({ model: "gpt-6-astra" }));
-      for (const url of [sandboxUrl, "https://team-pi.example.test/api/odie/codex/responses"]) {
+      for (const url of [sandboxUrl, "https://team-pi-proxy.unison.totango.com/api/odie/codex/responses"]) {
         const response = await policy.forwardTeamPiCodexRequest(new Request(url, {
           method: "POST",
           headers: { "Content-Encoding": "zstd", "session-id": "sandbox-session", Authorization: "Bearer synthetic", Cookie: "x=1" },
@@ -789,6 +789,7 @@ describe("coding session asynchronous startup", () => {
     it("signs to the relay instead when the flag is off", async () => {
       const { policy, binding, publicFetch } = privatePolicy();
       policy.env.ODIE_PRIVATE_EGRESS = "off";
+      policy.env.TEAM_PI_CODEX_BASE_URL = "https://team-pi.example.test/api/odie";
       policy.env.TEAM_PI_CODEX_HMAC_SECRET = "worker-only-secret";
       publicFetch.mockResolvedValue(new Response(null, { status: 204 }));
 
@@ -820,6 +821,23 @@ describe("coding session asynchronous startup", () => {
       expect(readiness(policy.env)).not.toContain("BUILD_MODEL_RELAY_UNCONFIGURED");
       expect(readiness({ ...policy.env, CODEX_LB: undefined })).toContain("BUILD_MODEL_RELAY_UNCONFIGURED");
       expect(readiness({ ...policy.env, CODEX_LB_API_KEY: undefined })).toContain("BUILD_MODEL_CREDENTIALS_MISSING");
+    });
+
+    it("keeps the relay URL in new sandboxes while the flag is off, so a rollback cannot strand them", async () => {
+      const { policy, kv } = privatePolicy();
+      Object.assign(policy.env, { ODIE_PRIVATE_EGRESS: "off", TEAM_PI_CODEX_BASE_URL: "https://team-pi-proxy.unison.totango.com/api/odie", TEAM_PI_CODEX_HMAC_SECRET: "worker-only-secret" });
+      const sandbox = createStartupSandbox();
+      kv.put("policy", {
+        sessionId: "session-1", sandboxId: "sandbox-1", runtime: "prime-agent",
+        owner: { userId: "user-1", email: "user@example.com" }, repositories: ["jarvis"],
+      });
+      kv.put("startup", startupRecord({ runtime: "prime-agent", phase: "materialize" }));
+
+      await policy.alarm();
+
+      const written = sandbox.writeFile.mock.calls.map(([, content]) => String(content)).join("\n");
+      expect(written).toContain('baseUrl: "https://team-pi-proxy.unison.totango.com/api/odie/codex"');
+      expect(written).not.toContain("codex.odie.internal");
     });
   });
 
@@ -3208,6 +3226,23 @@ describe("restricted Code Session policy and ordinary API isolation", () => {
       policy.disableRequestBuild(build.intentHash);
       expect((await policy.forwardRequestBuildEgress(restrictedModelRequest())).status).toBe(403);
       expect(fetcher).toHaveBeenCalledTimes(1);
+    } finally {globalThis.fetch=original;}
+  });
+  it("routes a build started before AI-6073 on the legacy relay URL through the same model gate", async () => {
+    const build=await restrictedRecord();const {policy,kv,registry,tools}=createPolicy();
+    Object.assign(registry,{isCurrentRequestBuild:vi.fn(async()=>true)});
+    const authorizeRequestBuild=vi.fn(async()=>({allowed:true,intentHash:build.intentHash,sessionId:build.sessionId,generation:build.generation}));
+    Object.assign(tools,{authorizeRequestBuild});
+    policy.env.TEAM_PI_CODEX_BASE_URL="https://team-pi-proxy.unison.totango.com/api/odie/";
+    policy.env.TEAM_PI_CODEX_HMAC_SECRET="fixture-not-a-credential";
+    kv.put("policy",{sessionId:build.sessionId,owner:build.owner,requestBuild:build});
+    const fetcher=vi.fn(async()=>new Response("data: fixture\n\n",{headers:{"content-type":"text/event-stream"}}));
+    const original=globalThis.fetch;globalThis.fetch=fetcher;
+    try {
+      const legacy=new Request("https://team-pi-proxy.unison.totango.com/api/odie/codex/responses",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({model:"fixture-model",input:[]})});
+      expect((await policy.forwardRequestBuildEgress(legacy)).status).toBe(200);
+      expect(authorizeRequestBuild).toHaveBeenCalledOnce();expect(fetcher).toHaveBeenCalledOnce();
+      expect(kv.get("build-model-usage")).toEqual({calls:1,spend:build.intent.policy.callChargeMicros});
     } finally {globalThis.fetch=original;}
   });
   it("scope-checks GitHub smart-HTTP reads and never forwards caller headers or follows redirects", async () => {

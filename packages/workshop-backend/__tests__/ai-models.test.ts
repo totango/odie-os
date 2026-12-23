@@ -764,6 +764,17 @@ describe("Team PI Codex routing", () => {
       expect([...request.headers.keys()].filter(name => name.startsWith("x-"))).toEqual([]);
     });
 
+    it("uses the binding even when a caller supplies its own fetch, without following redirects", async () => {
+      const downstream = vi.fn(fetchStub);
+      const response = await makeTeamPiCodexFetch(TOTANGO_INITIATOR, PRIVATE, downstream)(privateUrl, {
+        method: "POST", body: "{}",
+      });
+      await response.arrayBuffer();
+      expect(downstream).not.toHaveBeenCalled();
+      expect(bindingFetch).toHaveBeenCalledOnce();
+      expect((bindingFetch.mock.calls[0]![0] as Request).redirect).toBe("manual");
+    });
+
     it("refuses any other codex-lb path or host before calling the binding", async () => {
       const forward = makeTeamPiCodexFetch(TOTANGO_INITIATOR, PRIVATE);
       for (const url of [
