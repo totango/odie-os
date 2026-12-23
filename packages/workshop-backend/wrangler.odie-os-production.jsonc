@@ -48,7 +48,7 @@
     "ODIE_PRIVATE_EGRESS": "off"
   },
   "vpc_services": [
-    { "binding": "CODEX_LB", "service_id": "PLACEHOLDER-AI-6073-CODEX-LB-VPC-SERVICE-ID", "remote": true }
+    { "binding": "CODEX_LB", "service_id": "01a2a400-3546-7a90-a18d-0b2ecece985e", "remote": true }
   ],
   "browser": { "binding": "BROWSER" },
   "ai": { "binding": "WORKERS_AI" },

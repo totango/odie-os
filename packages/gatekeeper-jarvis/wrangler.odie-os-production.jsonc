@@ -29,7 +29,7 @@
     "ODIE_PRIVATE_EGRESS": "off"
   },
   "vpc_services": [
-    { "binding": "JARVIS_MCP", "service_id": "PLACEHOLDER-AI-6073-JARVIS-MCP-VPC-SERVICE-ID", "remote": true }
+    { "binding": "JARVIS_MCP", "service_id": "01a2a400-fd9a-7902-909f-a2459c251de0", "remote": true }
   ],
   "observability": {
     "enabled": true,
