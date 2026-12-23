@@ -3245,6 +3245,22 @@ describe("restricted Code Session policy and ordinary API isolation", () => {
       expect(kv.get("build-model-usage")).toEqual({calls:1,spend:build.intent.policy.callChargeMicros});
     } finally {globalThis.fetch=original;}
   });
+  it("applies build authorization, budget and output bounds on the private CODEX_LB path", async () => {
+    const build=await restrictedRecord();const {policy,kv,registry,tools}=createPolicy();
+    build.intent.policy={...build.intent.policy,modelCalls:1,spendMicros:build.intent.policy.callChargeMicros,outputBytes:16};
+    Object.assign(registry,{isCurrentRequestBuild:vi.fn(async()=>true)});
+    Object.assign(tools,{authorizeRequestBuild:vi.fn(async()=>({allowed:true,intentHash:build.intentHash,sessionId:build.sessionId,generation:build.generation}))});
+    const binding={fetch:vi.fn(async(_url:string,_init:RequestInit)=>new Response("x".repeat(64),{headers:{"content-type":"text/event-stream"}}))};
+    Object.assign(policy.env,{ODIE_PRIVATE_EGRESS:"on",CODEX_LB:binding,CODEX_LB_API_KEY:"codex-lb-key"});
+    kv.put("policy",{sessionId:build.sessionId,owner:build.owner,requestBuild:build});
+    const publicFetch=vi.spyOn(globalThis,"fetch");
+    expect((await policy.forwardRequestBuildEgress(restrictedModelRequest())).status).toBe(502);
+    expect(binding.fetch).toHaveBeenCalledOnce();
+    expect(JSON.parse(new TextDecoder().decode(binding.fetch.mock.calls[0]![1].body as Uint8Array)).max_output_tokens).toBeLessThan(999999);
+    expect((await policy.forwardRequestBuildEgress(restrictedModelRequest())).status).toBe(403);
+    expect(binding.fetch).toHaveBeenCalledOnce();
+    expect(publicFetch).not.toHaveBeenCalled();
+  });
   it("scope-checks GitHub smart-HTTP reads and never forwards caller headers or follows redirects", async () => {
     const build=await restrictedRecord();const {policy,kv,registry}=createPolicy();
     Object.assign(registry,{isCurrentRequestBuild:vi.fn(async()=>true)});
