@@ -19,9 +19,10 @@ vi.mock("@cloudflare/sandbox", () => ({
 
 vi.mock("../src/github-app.js", () => ({
   mintGitHubCodingSessionToken: vi.fn(async () => ({ token: "github-token", expiresAt: Date.now() + 60_000 })),
+  hasGitHubAppConfiguration: vi.fn(() => true),
 }));
 
-const { CodingSessionPolicy, CodingSessionRegistry, GatekeeperVendor } = await import("../src/sessions.js");
+const { CodingSessionPolicy, CodingSessionRegistry, GatekeeperVendor, requestBuildReadiness } = await import("../src/sessions.js");
 const { getSandbox } = await import("@cloudflare/sandbox");
 
 const OPENCODE_COMMAND = [
@@ -723,6 +724,149 @@ describe("coding session asynchronous startup", () => {
     ));
     expect(oversized.status).toBe(413);
     expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  describe("with ODIE_PRIVATE_EGRESS on", () => {
+    const sandboxUrl = "https://codex.odie.internal/backend-api/codex/responses";
+    function privatePolicy() {
+      const created = createPolicy();
+      const binding = { fetch: vi.fn(async (_url: string, _init: RequestInit) => new Response("data: ok\n\n", { status: 200 })) };
+      Object.assign(created.policy.env, {
+        ODIE_PRIVATE_EGRESS: "on",
+        CODEX_LB: binding,
+        CODEX_LB_API_KEY: "codex-lb-key",
+        TEAM_PI_CODEX_BASE_URL: "disabled",
+      });
+      return { ...created, binding, publicFetch: vi.spyOn(globalThis, "fetch") };
+    }
+
+    it("forwards over the CODEX_LB binding with only allowlisted headers and no session-id", async () => {
+      const { policy, binding, publicFetch } = privatePolicy();
+      const body = new TextEncoder().encode(JSON.stringify({ model: "gpt-6-astra" }));
+      for (const url of [sandboxUrl, "https://team-pi-proxy.unison.totango.com/api/odie/codex/responses"]) {
+        const response = await policy.forwardTeamPiCodexRequest(new Request(url, {
+          method: "POST",
+          headers: { "Content-Encoding": "zstd", "session-id": "sandbox-session", Authorization: "Bearer synthetic", Cookie: "x=1" },
+          body: zstdCompressSync(body),
+        }));
+        expect(response.status).toBe(200);
+      }
+
+      expect(publicFetch).not.toHaveBeenCalled();
+      expect(binding.fetch).toHaveBeenCalledTimes(2);
+      const [url, init] = binding.fetch.mock.calls[0]!;
+      expect(url).toBe("http://codex.odie.internal/backend-api/codex/responses");
+      expect(init.body).toEqual(body);
+      expect(Object.fromEntries(init.headers as Headers)).toEqual({
+        "accept": "text/event-stream",
+        "authorization": "Bearer codex-lb-key",
+        "content-type": "application/json",
+        "openai-beta": "responses=experimental",
+        "originator": "pi",
+      });
+    });
+
+    it("still accepts a sandbox on a custom configured relay path, and ignores an unparseable one", async () => {
+      const { policy, binding } = privatePolicy();
+      policy.env.TEAM_PI_CODEX_BASE_URL = "https://team-pi.example.test/custom/odie";
+      const custom = await policy.forwardTeamPiCodexRequest(new Request(
+        "https://team-pi.example.test/custom/odie/codex/responses", { method: "POST", body: "{}" }));
+      expect(custom.status).toBe(200);
+      expect(binding.fetch.mock.calls[0]![0]).toBe("http://codex.odie.internal/backend-api/codex/responses");
+      policy.env.TEAM_PI_CODEX_BASE_URL = "disabled";
+      expect((await policy.forwardTeamPiCodexRequest(new Request(sandboxUrl, { method: "POST", body: "{}" }))).status).toBe(200);
+    });
+
+    it("relays a truncated codex-lb stream byte-for-byte, without synthesizing a terminal event", async () => {
+      const { policy, binding } = privatePolicy();
+      const truncated = 'data: {"type":"response.output_text.delta","delta":"Part"}\n\n';
+      binding.fetch.mockResolvedValueOnce(new Response(truncated, { headers: { "content-type": "text/event-stream" } }));
+      const response = await policy.forwardTeamPiCodexRequest(new Request(sandboxUrl, { method: "POST", body: "{}" }));
+      expect(await response.text()).toBe(truncated);
+    });
+
+    it("never hands a codex-lb redirect back to the sandbox", async () => {
+      const { policy, binding } = privatePolicy();
+      binding.fetch.mockResolvedValueOnce(new Response(null, { status: 307, headers: { location: "http://codex.odie.internal/internal/drain" } }));
+      const response = await policy.forwardTeamPiCodexRequest(new Request(sandboxUrl, { method: "POST", body: "{}" }));
+      expect(response.status).toBe(502);
+      expect(response.headers.get("location")).toBeNull();
+      expect(binding.fetch).toHaveBeenCalledOnce();
+    });
+
+    it("refuses other codex-lb paths and oversized bodies before calling the binding", async () => {
+      const { policy, binding, publicFetch } = privatePolicy();
+      for (const url of [
+        "https://codex.odie.internal/backend-api/wham/usage",
+        "https://codex.odie.internal/internal/drain",
+        "https://codex.odie.internal/v1/responses",
+      ]) {
+        expect((await policy.forwardTeamPiCodexRequest(new Request(url, { method: "POST", body: "{}" }))).status).toBe(403);
+      }
+      expect((await policy.forwardTeamPiCodexRequest(new Request(sandboxUrl))).status).toBe(403);
+      expect((await policy.forwardTeamPiCodexRequest(new Request(sandboxUrl, {
+        method: "POST", body: new Uint8Array(20 * 1024 * 1024 + 1),
+      }))).status).toBe(413);
+      expect((await policy.forwardTeamPiCodexRequest(new Request(sandboxUrl, {
+        method: "POST", headers: { "Content-Encoding": "zstd" }, body: zstdCompressSync(new Uint8Array(20 * 1024 * 1024 + 1)),
+      }))).status).toBe(413);
+      expect(binding.fetch).not.toHaveBeenCalled();
+      expect(publicFetch).not.toHaveBeenCalled();
+    });
+
+    it("signs to the relay instead when the flag is off", async () => {
+      const { policy, binding, publicFetch } = privatePolicy();
+      policy.env.ODIE_PRIVATE_EGRESS = "off";
+      policy.env.TEAM_PI_CODEX_BASE_URL = "https://team-pi.example.test/api/odie";
+      policy.env.TEAM_PI_CODEX_HMAC_SECRET = "worker-only-secret";
+      publicFetch.mockResolvedValue(new Response(null, { status: 204 }));
+
+      const response = await policy.forwardTeamPiCodexRequest(new Request(sandboxUrl, { method: "POST", body: "{}" }));
+
+      expect(response.status).toBe(204);
+      expect(binding.fetch).not.toHaveBeenCalled();
+      expect(String(publicFetch.mock.calls[0]![0])).toBe("https://team-pi.example.test/api/odie/codex/responses");
+      expect((publicFetch.mock.calls[0]![1]!.headers as Headers).get("x-team-pi-odie-signature")).toMatch(/^v1=/);
+    });
+
+    it("configures sandboxes and build readiness without relay secrets", async () => {
+      const { policy, kv } = privatePolicy();
+      delete policy.env.TEAM_PI_CODEX_BASE_URL;
+      const sandbox = createStartupSandbox();
+      kv.put("policy", {
+        sessionId: "session-1", sandboxId: "sandbox-1", runtime: "prime-agent",
+        owner: { userId: "user-1", email: "user@example.com" }, repositories: ["jarvis"],
+      });
+      kv.put("startup", startupRecord({ runtime: "prime-agent", phase: "materialize" }));
+
+      await policy.alarm();
+
+      const written = sandbox.writeFile.mock.calls.map(([, content]) => String(content)).join("\n");
+      expect(written).toContain('baseUrl: "https://codex.odie.internal/backend-api/codex"');
+      expect(written).not.toContain("codex-lb-key");
+      const readiness = (env: Record<string, unknown>) => requestBuildReadiness(env as never).reasons;
+      expect(readiness(policy.env)).not.toContain("BUILD_MODEL_CREDENTIALS_MISSING");
+      expect(readiness(policy.env)).not.toContain("BUILD_MODEL_RELAY_UNCONFIGURED");
+      expect(readiness({ ...policy.env, CODEX_LB: undefined })).toContain("BUILD_MODEL_RELAY_UNCONFIGURED");
+      expect(readiness({ ...policy.env, CODEX_LB_API_KEY: undefined })).toContain("BUILD_MODEL_CREDENTIALS_MISSING");
+    });
+
+    it("keeps the relay URL in new sandboxes while the flag is off, so a rollback cannot strand them", async () => {
+      const { policy, kv } = privatePolicy();
+      Object.assign(policy.env, { ODIE_PRIVATE_EGRESS: "off", TEAM_PI_CODEX_BASE_URL: "https://team-pi-proxy.unison.totango.com/api/odie", TEAM_PI_CODEX_HMAC_SECRET: "worker-only-secret" });
+      const sandbox = createStartupSandbox();
+      kv.put("policy", {
+        sessionId: "session-1", sandboxId: "sandbox-1", runtime: "prime-agent",
+        owner: { userId: "user-1", email: "user@example.com" }, repositories: ["jarvis"],
+      });
+      kv.put("startup", startupRecord({ runtime: "prime-agent", phase: "materialize" }));
+
+      await policy.alarm();
+
+      const written = sandbox.writeFile.mock.calls.map(([, content]) => String(content)).join("\n");
+      expect(written).toContain('baseUrl: "https://team-pi-proxy.unison.totango.com/api/odie/codex"');
+      expect(written).not.toContain("codex.odie.internal");
+    });
   });
 
   it("records bounded startup failure after repeated alarm failures", async () => {
@@ -3066,7 +3210,7 @@ async function restrictedRecord(): Promise<RequestBuildRecord> {
     createdAt:Date.now(),updatedAt:Date.now(),deadline:Date.now()+60000,cancelRevision:0,cleanup:"pending" };
 }
 
-const restrictedModelRequest=()=>new Request("https://team-pi-proxy.unison.totango.com/api/odie/codex/responses",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({model:"fixture-model",input:[],max_output_tokens:999999})});
+const restrictedModelRequest=()=>new Request("https://codex.odie.internal/backend-api/codex/responses",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({model:"fixture-model",input:[],max_output_tokens:999999})});
 
 describe("restricted Code Session policy and ordinary API isolation", () => {
   it("does not list, attach, restart, stop or authorize catalogs for restricted records", async () => {
@@ -3111,6 +3255,39 @@ describe("restricted Code Session policy and ordinary API isolation", () => {
       expect((await policy.forwardRequestBuildEgress(restrictedModelRequest())).status).toBe(403);
       expect(fetcher).toHaveBeenCalledTimes(1);
     } finally {globalThis.fetch=original;}
+  });
+  it("routes a build started before AI-6073 on the legacy relay URL through the same model gate", async () => {
+    const build=await restrictedRecord();const {policy,kv,registry,tools}=createPolicy();
+    Object.assign(registry,{isCurrentRequestBuild:vi.fn(async()=>true)});
+    const authorizeRequestBuild=vi.fn(async()=>({allowed:true,intentHash:build.intentHash,sessionId:build.sessionId,generation:build.generation}));
+    Object.assign(tools,{authorizeRequestBuild});
+    policy.env.TEAM_PI_CODEX_BASE_URL="https://team-pi-proxy.unison.totango.com/api/odie/";
+    policy.env.TEAM_PI_CODEX_HMAC_SECRET="fixture-not-a-credential";
+    kv.put("policy",{sessionId:build.sessionId,owner:build.owner,requestBuild:build});
+    const fetcher=vi.fn(async()=>new Response("data: fixture\n\n",{headers:{"content-type":"text/event-stream"}}));
+    const original=globalThis.fetch;globalThis.fetch=fetcher;
+    try {
+      const legacy=new Request("https://team-pi-proxy.unison.totango.com/api/odie/codex/responses",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({model:"fixture-model",input:[]})});
+      expect((await policy.forwardRequestBuildEgress(legacy)).status).toBe(200);
+      expect(authorizeRequestBuild).toHaveBeenCalledOnce();expect(fetcher).toHaveBeenCalledOnce();
+      expect(kv.get("build-model-usage")).toEqual({calls:1,spend:build.intent.policy.callChargeMicros});
+    } finally {globalThis.fetch=original;}
+  });
+  it("applies build authorization, budget and output bounds on the private CODEX_LB path", async () => {
+    const build=await restrictedRecord();const {policy,kv,registry,tools}=createPolicy();
+    build.intent.policy={...build.intent.policy,modelCalls:1,spendMicros:build.intent.policy.callChargeMicros,outputBytes:16};
+    Object.assign(registry,{isCurrentRequestBuild:vi.fn(async()=>true)});
+    Object.assign(tools,{authorizeRequestBuild:vi.fn(async()=>({allowed:true,intentHash:build.intentHash,sessionId:build.sessionId,generation:build.generation}))});
+    const binding={fetch:vi.fn(async(_url:string,_init:RequestInit)=>new Response("x".repeat(64),{headers:{"content-type":"text/event-stream"}}))};
+    Object.assign(policy.env,{ODIE_PRIVATE_EGRESS:"on",CODEX_LB:binding,CODEX_LB_API_KEY:"codex-lb-key"});
+    kv.put("policy",{sessionId:build.sessionId,owner:build.owner,requestBuild:build});
+    const publicFetch=vi.spyOn(globalThis,"fetch");
+    expect((await policy.forwardRequestBuildEgress(restrictedModelRequest())).status).toBe(502);
+    expect(binding.fetch).toHaveBeenCalledOnce();
+    expect(JSON.parse(new TextDecoder().decode(binding.fetch.mock.calls[0]![1].body as Uint8Array)).max_output_tokens).toBeLessThan(999999);
+    expect((await policy.forwardRequestBuildEgress(restrictedModelRequest())).status).toBe(403);
+    expect(binding.fetch).toHaveBeenCalledOnce();
+    expect(publicFetch).not.toHaveBeenCalled();
   });
   it("scope-checks GitHub smart-HTTP reads and never forwards caller headers or follows redirects", async () => {
     const build=await restrictedRecord();const {policy,kv,registry}=createPolicy();

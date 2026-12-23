@@ -193,6 +193,20 @@ jobs:
           printf '%s' "$EDITOR_CAPABILITY_HMAC_SECRET" \
             | "$WRANGLER_BIN" secret put EDITOR_CAPABILITY_HMAC_SECRET --name odie-os-gk-sessions
 
+      # AI-6073: optional until ODIE_PRIVATE_EGRESS is turned on; absent leaves existing secrets as they are.
+      - name: Sync private codex-lb key
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CODEX_LB_API_KEY: ${{ secrets.CODEX_LB_API_KEY }}
+        run: |
+          if [ -z "$CODEX_LB_API_KEY" ]; then
+            echo "No CODEX_LB_API_KEY configured; leaving existing Worker secrets unchanged."
+            exit 0
+          fi
+          for worker in odie-os-backend odie-os-gk-sessions; do
+            printf '%s' "$CODEX_LB_API_KEY" | "$WRANGLER_BIN" secret put CODEX_LB_API_KEY --name "$worker"
+          done
+
       - name: Sync OAuth connector secrets
         env:
           CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}

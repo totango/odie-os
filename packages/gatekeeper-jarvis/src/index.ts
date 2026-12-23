@@ -19,6 +19,7 @@ import { withClient } from "@gadgets/mcp-shared/connection";
 import type { ServerTrust } from "@gadgets/mcp-shared/tools";
 import type { ProductFeedbackNotificationRequest, ProductFeedbackNotifier } from "@gadgets/workshop-shared/product-feedback";
 import { hostOf } from "@gadgets/mcp-shared/util";
+import { privateEgressEnabled } from "@gadgets/workshop-shared/private-egress";
 import APP_HTML from "./generated/app.txt";
 import {
   JarvisPolicy,
@@ -29,6 +30,7 @@ import {
   applyJarvisToolPolicy,
   isJarvisAllowedTool,
   hasJarvisConfiguration,
+  jarvisConnectionEnv,
   jarvisTokenFor,
   jarvisTrust,
   readJarvisConfig,
@@ -269,7 +271,11 @@ export class JarvisAccount
     class: DurableObjectClass<Gatekeeper<unknown>>;
   }> {
     const config = readJarvisConfig(this.env);
-    if (!config) throw new Error("This deployment has no valid HTTPS JARVIS_MCP_URL configured.");
+    if (!config) {
+      throw new Error(privateEgressEnabled(this.env) && !this.env.JARVIS_MCP
+        ? "ODIE_PRIVATE_EGRESS is on but the JARVIS_MCP binding is missing."
+        : "This deployment has no valid HTTPS JARVIS_MCP_URL configured.");
+    }
     if (!jarvisTokenFor(this.env, config.endpoint)) {
       throw new Error("This deployment has no JARVIS_MCP_TOKEN configured for JARVIS.");
     }
@@ -383,7 +389,7 @@ export class ProductFeedbackNotifierEntrypoint
       async setMcpSessionId() { return true; },
       async noteCredentialsExpired() {},
     };
-    const result = await withClient(env, account, endpoint, async client => {
+    const result = await withClient(jarvisConnectionEnv(env), account, endpoint, async client => {
       try {
         return await client.callTool(PRODUCT_FEEDBACK_SLACK_TOOL, args);
       } finally {
@@ -432,6 +438,10 @@ export class JarvisGatekeeper
 
   protected get trust(): ServerTrust {
     return jarvisTrust(this.env);
+  }
+
+  protected override get connectionEnv() {
+    return jarvisConnectionEnv(this.env);
   }
 
   protected get sessionClass() {
@@ -564,7 +574,9 @@ export class GatekeeperVendor extends WorkerEntrypoint<Env> implements Gatekeepe
       url: "https://workers.cloudflare.com/",
       logo: JARVIS_ICON,
       color: "#4f46e5",
-      tagline: config ? `Ask JARVIS through ${hostOf(config.endpoint)}` : "No JARVIS MCP endpoint configured",
+      tagline: config ? `Ask JARVIS through ${hostOf(config.endpoint)}`
+        : privateEgressEnabled(this.env) && !this.env.JARVIS_MCP ? "JARVIS_MCP binding missing"
+        : "No JARVIS MCP endpoint configured",
       description:
         "JARVIS gives agents deployment-approved access to knowledge, support, incident, and " +
         "integration-health MCP tools. The connector is ambient and exposes only a fixed allowlist.",

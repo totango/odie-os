@@ -25,7 +25,16 @@ export type FetchOptions = {
   timeoutMs?: number;
   /** Absolute deadline shared by every request in a multi-page or retried operation. */
   deadline?: number;
+  /**
+   * Private network path (a Workers VPC binding) that carries every request instead of public
+   * `fetch`. Redirects are never followed through it: the binding pins one service, so a hop could
+   * only re-enter that service under a different identity.
+   */
+  transport?: McpTransport;
 };
+
+/** The `fetch` half of a Workers `Fetcher` binding. */
+export type McpTransport = { fetch(input: string, init: RequestInit): Promise<Response> };
 
 /** The one environment variable this package reads. Each Worker's own `Env` satisfies it structurally. */
 export type InsecureEnv = {
@@ -159,6 +168,10 @@ export async function guardedFetch(
     if (remaining === 0) throw new FetchNotStartedError("The outbound operation timed out.");
     const timeout = AbortSignal.timeout(remaining);
     signal = signal ? AbortSignal.any([signal, timeout]) : timeout;
+  }
+
+  if (options.transport) {
+    return options.transport.fetch(url, { ...init, method, body, headers, redirect: "manual", signal });
   }
 
   for (let hop = 0; ; hop++) {

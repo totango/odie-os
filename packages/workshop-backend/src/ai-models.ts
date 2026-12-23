@@ -16,6 +16,8 @@ import { GOOGLE_MODELS } from "@earendil-works/pi-ai/providers/google.models";
 import { OPENAI_CODEX_MODELS } from "@earendil-works/pi-ai/providers/openai-codex.models";
 import { OPENAI_MODELS } from "@earendil-works/pi-ai/providers/openai.models";
 import { ApprovalQueue, Gatekeeper, ResourceDescription, stripTrailingSlashes } from '@gadgets/workshop-shared/gatekeeper';
+import { PRIVATE_CODEX_BASE_URL, PRIVATE_CODEX_RESPONSES_URL, privateCodexHeaders, privateEgressEnabled }
+  from "@gadgets/workshop-shared/private-egress";
 import { LanguageModelBinding } from "./ai-model-binding";
 import AI_MODEL_BINDING_TYPES from "./ai-model-binding.txt";
 import { AiChatAuthorInfo, AiModelConfig, SUGGESTED_MODELS, WORKERS_AI_OUTPUT_LIMIT }
@@ -375,10 +377,18 @@ async function readBoundedBody(
   return body;
 }
 
-/** Build the package-internal signed transport used for Team PI Codex requests. */
+/**
+ * Where Team PI Codex requests go: the HMAC-signed public relay (`TEAM_PI_CODEX_BASE_URL`), or
+ * codex-lb directly over the private `CODEX_LB` Workers VPC binding with a bearer key.
+ */
+export type TeamPiCodexTransport =
+  | { kind: "relay"; hmacSecret: string }
+  | { kind: "private"; apiKey: string; binding: Fetcher };
+
+/** Build the package-internal transport used for Team PI Codex requests. */
 export function makeTeamPiCodexFetch(
   initiator: AiChatAuthorInfo,
-  hmacSecret: string,
+  transport: TeamPiCodexTransport,
   downstream?: FetchFunction,
   timeouts: { streamIdleMs?: number; requestBudgetMs?: number } = {},
   env: Pick<Cloudflare.Env, "AUTH_EMAIL_DOMAIN_ALIASES"> = {},
@@ -387,7 +397,11 @@ export function makeTeamPiCodexFetch(
   if (!isTeamPiCodexUserId(user, env)) {
     throw new Error("Team PI Codex models require a @totango.com user email initiator.");
   }
-  const innerFetch = downstream ?? globalThis.fetch;
+  // The private bearer key must only ever travel over the CODEX_LB binding, so a caller's fetch
+  // override cannot replace it there.
+  const innerFetch: FetchFunction = transport.kind === "private"
+      ? (input, init) => transport.binding.fetch(input, init)
+      : downstream ?? globalThis.fetch;
   const clientRequestId = crypto.randomUUID();
   return (async (input: RequestInfo | URL, init?: RequestInit) => {
     const request = new Request(input, init);
@@ -460,6 +474,24 @@ export function makeTeamPiCodexFetch(
       if (bodyBytes.byteLength > TEAM_PI_CODEX_MAX_DECODED_BODY_BYTES) {
         throw new Error("Team PI Codex request body exceeds the 8 MiB decoded limit.");
       }
+      if (transport.kind === "private") {
+        // The binding reaches every path codex-lb serves; send only the one Odie needs.
+        if (request.url !== PRIVATE_CODEX_RESPONSES_URL) {
+          throw new Error("Team PI Codex private egress only allows POST /backend-api/codex/responses.");
+        }
+        const response = await innerFetch(new Request(request.url, {
+          method: "POST",
+          headers: privateCodexHeaders(transport.apiKey),
+          body: bodyBytes,
+          redirect: "manual",
+          signal: networkController.signal,
+        }));
+        if (response.status >= 300 && response.status < 400) {
+          await response.body?.cancel();
+          throw new Error("Team PI Codex private egress does not follow redirects.");
+        }
+        return await streamTeamPiCodexResponse(response);
+      }
       const timestamp = Date.now().toString();
       const bodySha256 = await sha256Hex(bodyBytes);
       networkController.signal.throwIfAborted();
@@ -486,14 +518,21 @@ export function makeTeamPiCodexFetch(
       headers.set("x-team-pi-odie-audience", TEAM_PI_CODEX_AUDIENCE);
       headers.set("x-team-pi-odie-timestamp", timestamp);
       headers.set("x-team-pi-odie-user", user);
-      headers.set("x-team-pi-odie-signature", `v1=${await hmacSha256Base64Url(hmacSecret, canonical)}`);
+      headers.set("x-team-pi-odie-signature",
+          `v1=${await hmacSha256Base64Url(transport.hmacSecret, canonical)}`);
       networkController.signal.throwIfAborted();
-      const response = await innerFetch(new Request(request.url, {
+      return await streamTeamPiCodexResponse(await innerFetch(new Request(request.url, {
         method: "POST",
         headers,
         body: bodyBytes,
         signal: networkController.signal,
-      }));
+      })));
+    } catch (error) {
+      cleanup();
+      throw timeoutError ?? error;
+    }
+
+    function streamTeamPiCodexResponse(response: Response): Response {
       if (!response.body) {
         cleanup();
         return response;
@@ -557,9 +596,6 @@ export function makeTeamPiCodexFetch(
         statusText: response.statusText,
         headers: response.headers,
       });
-    } catch (error) {
-      cleanup();
-      throw timeoutError ?? error;
     }
   }) as FetchFunction;
 }
@@ -684,13 +720,14 @@ function getModelViaTeamPiCodex(
   const catalog = catalogCodexModel(config.model);
   const suggested = SUGGESTED_MODELS.openai[config.model];
   const window = modelTokenWindow(config, catalog);
+  const privateEgress = privateEgressEnabled(env);
   return makeHandle({
     model: {
       id: config.model,
       name: suggested?.name ?? catalog?.name ?? config.model,
       api: "openai-codex-responses",
       provider: "openai-codex",
-      baseUrl: env.TEAM_PI_CODEX_BASE_URL!,
+      baseUrl: privateEgress ? PRIVATE_CODEX_BASE_URL : env.TEAM_PI_CODEX_BASE_URL!,
       reasoning: catalog?.reasoning ?? true,
       input: catalog?.input ?? ["text", "image"],
       cost: suggested?.cost ?? catalog?.cost ?? ZERO_COST,
@@ -700,8 +737,9 @@ function getModelViaTeamPiCodex(
     },
     apiKey: SYNTHETIC_CODEX_API_KEY,
     teamPiCodex: true,
-    fetchFactory: downstream => makeTeamPiCodexFetch(
-        initiator, env.TEAM_PI_CODEX_HMAC_SECRET!, downstream, {}, env),
+    fetchFactory: downstream => makeTeamPiCodexFetch(initiator, privateEgress
+        ? { kind: "private", apiKey: env.CODEX_LB_API_KEY!, binding: env.CODEX_LB! }
+        : { kind: "relay", hmacSecret: env.TEAM_PI_CODEX_HMAC_SECRET! }, downstream, {}, env),
     sessionAffinity,
   });
 }

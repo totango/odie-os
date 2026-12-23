@@ -35,6 +35,10 @@
       "types": "./src/product-feedback.ts",
       "import": "./src/product-feedback.ts"
     },
+    "./private-egress": {
+      "types": "./src/private-egress.ts",
+      "import": "./src/private-egress.ts"
+    },
     "./limits": {
       "types": "./src/limits.ts",
       "import": "./src/limits.ts"

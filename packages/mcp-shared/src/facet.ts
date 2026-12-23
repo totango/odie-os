@@ -121,7 +121,7 @@ export abstract class McpFacetBase<
       const load = (operationDeadline: number) => scopedCatalog({
         store: this.ctx.storage.kv,
         log: this.log,
-        env: this.env,
+        env: this.connectionEnv,
         account: this.account(),
         endpoint: this.endpoint,
         scope: this.scope,
@@ -315,7 +315,12 @@ export abstract class McpFacetBase<
     fn: (client: McpClient) => Promise<T>,
     options?: WithClientOptions,
   ): Promise<T> {
-    return withClient(this.env, this.account(), this.endpoint, fn, options);
+    return withClient(this.connectionEnv, this.account(), this.endpoint, fn, options);
+  }
+
+  /** Environment every MCP request reads; a connector overrides it to select a private transport. */
+  protected get connectionEnv(): ConnectionEnv {
+    return this.env;
   }
 
   /** Namespaces one tool's approval kind to this facet. */

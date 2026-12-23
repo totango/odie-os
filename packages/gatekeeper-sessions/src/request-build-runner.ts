@@ -1,5 +1,5 @@
 import type { RequestBuildIntent } from "@gadgets/workshop-shared/coding-sessions";
-import { REQUEST_BUILD_MODEL_URL, REQUEST_BUILD_RUNTIME_VERSION } from "./request-build-policy.js";
+import { REQUEST_BUILD_RUNTIME_VERSION } from "./request-build-policy.js";
 
 /** Bounded read-only clone from the immutable approved SHA; no repository scripts, filters or submodules run. */
 export function requestBuildCloneCommand(intent: RequestBuildIntent): [string, ...string[]] {
@@ -45,7 +45,7 @@ process.stdout.write(diff.stdout);
 }
 
 /** Worker-authored SDK program with an owned empty loader/settings/session; never invokes an agent CLI. */
-export function requestBuildRunnerSource(intent: RequestBuildIntent): string {
+export function requestBuildRunnerSource(intent: RequestBuildIntent, modelUrl: string): string {
   return `
 import { readFileSync, openSync, closeSync } from 'node:fs';
 const root = '/opt/odie-pi/node_modules/';
@@ -64,7 +64,7 @@ const loader = {
 };
 const runtime = await ModelRuntime.create({credentials:new InMemoryCredentialStore(),modelsPath:null,allowModelNetwork:false,refreshOnCreate:false});
 runtime.registerProvider('request-build',{
- baseUrl:${JSON.stringify(REQUEST_BUILD_MODEL_URL.replace(/\/responses$/, ""))}, api:'openai-responses', apiKey:'request-build-relay',
+ baseUrl:${JSON.stringify(modelUrl.replace(/\/responses$/, ""))}, api:'openai-responses', apiKey:'request-build-relay',
  models:[{id:${JSON.stringify(intent.policy.model)},name:'Restricted build model',reasoning:false,input:['text'],cost:{input:0,output:0,cacheRead:0,cacheWrite:0},contextWindow:${intent.policy.modelInputBytes},maxTokens:${intent.policy.modelOutputTokens}}]
 });
 const model = runtime.getModel('request-build',${JSON.stringify(intent.policy.model)});

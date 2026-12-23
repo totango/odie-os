@@ -2,7 +2,7 @@ import { DurableObject, WorkerEntrypoint } from "cloudflare:workers";
 import { RequestBuildExecution } from "../src/request-build-execution.js";
 import sessionsWorker, { requestBuildReadiness } from "../src/sessions.js";
 export { CodingSessionRegistry, CodingSessionPolicy } from "../src/sessions.js";
-import { parseRequestBuildPolicy } from "../src/request-build-policy.js";
+import { parseRequestBuildPolicy, REQUEST_BUILD_RELAY_URL } from "../src/request-build-policy.js";
 
 /** Test-only provider boundary: no SDK/container, credentials, model/network or publication operation. */
 export class RequestBuildFixture extends DurableObject {
@@ -10,6 +10,7 @@ export class RequestBuildFixture extends DurableObject {
   controller() {
     return new RequestBuildExecution(this.ctx.storage, {
       readiness: () => parseRequestBuildPolicy(this.ctx.storage.kv.get("policy")),
+      modelUrl: () => REQUEST_BUILD_RELAY_URL,
       authorize: async (_owner, request) => {
         this.ctx.storage.kv.put("last-authorization", request);
         return this.ctx.storage.kv.get("denied") ? { allowed: false, reasons: ["FIXTURE_REVOKED"] } : { allowed: true, ...request };

@@ -17,13 +17,15 @@ import {
   type ToolCatalog,
 }
   from "./client.js";
-import { fetchOptions, type InsecureEnv } from "./fetch.js";
+import { fetchOptions, type InsecureEnv, type McpTransport } from "./fetch.js";
 import { MAX_TOOLS_PER_SERVER } from "./tools.js";
 
 /** The environment this module reads. Each Worker's own `Env` satisfies it structurally. */
 export type ConnectionEnv = InsecureEnv & {
   /** Name this deployment reports to MCP servers during `initialize`. */
   MCP_CLIENT_NAME?: string;
+  /** Private transport a connector selected for its endpoint; see `FetchOptions.transport`. */
+  MCP_TRANSPORT?: McpTransport;
 };
 
 export type WithClientOptions = {
@@ -109,6 +111,7 @@ export async function withClient<T>(
       return authorization;
     }, sessionId, {
       ...fetchOptions(env),
+      transport: env.MCP_TRANSPORT,
       deadline: options.deadline,
     });
   let persistedSessionId = sessionId;
