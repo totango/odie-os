@@ -26,7 +26,7 @@
     "JARVIS_MCP_URL": "https://jarvis.unison.totango.com/api/jarvis/mcp",
     "JARVIS_TRUST_ANNOTATIONS": "true",
     "PRODUCT_FEEDBACK_MCP_URL": "https://jarvis.unison.totango.com/api/jarvis/product-feedback/mcp",
-    "ODIE_PRIVATE_EGRESS": "off"
+    "ODIE_PRIVATE_EGRESS": "on"
   },
   "vpc_services": [
     { "binding": "JARVIS_MCP", "service_id": "01a2a400-fd9a-7902-909f-a2459c251de0", "remote": true }
