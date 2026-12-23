@@ -6,6 +6,7 @@ import { homedir, tmpdir } from "node:os";
 import { dirname, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parse } from "jsonc-parser";
+import { validateConfig } from "./production-config.mjs";
 import { collectModules } from "./release/hash-lib.ts";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
@@ -27,12 +28,6 @@ const WORKERS = [
   "workshop-backend",
   "router",
 ];
-const ALLOWED_CONFIG_KEYS = new Set([
-  "$schema", "ai", "assets", "browser", "build", "compatibility_date",
-  "compatibility_flags", "containers", "durable_objects", "kv_namespaces", "main",
-  "migrations", "name", "observability", "preview_urls", "r2_buckets", "rules", "services",
-  "vars", "worker_loaders", "workers_dev",
-]);
 
 function parseArgs(argv) {
   if (argv.length !== 2 || argv[0] !== "--out") {
@@ -64,16 +59,6 @@ function validateOutputDir(outputDir) {
   }
   if (!allowedRoots.some(root => outputDir.startsWith(root + "/"))) {
     throw new Error(`output directory must be under the repository or system temp directory`);
-  }
-}
-
-function validateConfig(config, configPath) {
-  const unsupported = Object.keys(config).filter(key => !ALLOWED_CONFIG_KEYS.has(key));
-  if (unsupported.length) {
-    throw new Error(`${configPath} has unsupported keys: ${unsupported.join(", ")}`);
-  }
-  if (config.preview_urls !== false) {
-    throw new Error(`${configPath} must disable preview_urls`);
   }
 }
 
