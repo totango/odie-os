@@ -797,6 +797,10 @@ export class CodingSessionPolicy extends DurableObject<Env> {
         method: "POST", headers: privateCodexHeaders(apiKey!), body, redirect: "manual", ...(signal ? { signal } : {}),
       })
       : await this.#fetchTeamPiRelay(expected, secret!, policy.owner.email, request.headers, body, signal);
+    if (binding && response.status >= 300 && response.status < 400) {
+      await response.body?.cancel();
+      return new Response("Codex redirect rejected.", { status: 502 });
+    }
     if (build) {
       const bytes = await readBoundedBody(response.body, build.intent.policy.outputBytes);
       if (!bytes || response.status >= 300 && response.status < 400) return new Response("Build model response rejected.", { status: 502 });

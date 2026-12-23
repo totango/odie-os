@@ -777,6 +777,15 @@ describe("coding session asynchronous startup", () => {
       expect((await policy.forwardTeamPiCodexRequest(new Request(sandboxUrl, { method: "POST", body: "{}" }))).status).toBe(200);
     });
 
+    it("never hands a codex-lb redirect back to the sandbox", async () => {
+      const { policy, binding } = privatePolicy();
+      binding.fetch.mockResolvedValueOnce(new Response(null, { status: 307, headers: { location: "http://codex.odie.internal/internal/drain" } }));
+      const response = await policy.forwardTeamPiCodexRequest(new Request(sandboxUrl, { method: "POST", body: "{}" }));
+      expect(response.status).toBe(502);
+      expect(response.headers.get("location")).toBeNull();
+      expect(binding.fetch).toHaveBeenCalledOnce();
+    });
+
     it("refuses other codex-lb paths and oversized bodies before calling the binding", async () => {
       const { policy, binding, publicFetch } = privatePolicy();
       for (const url of [
