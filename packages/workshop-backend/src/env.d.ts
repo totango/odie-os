@@ -41,6 +41,11 @@ declare global {
       TEAM_PI_CODEX_HMAC_SECRET?: string;
       TEAM_PI_CODEX_MODELS?: string;
       TEAM_PI_CODEX_ONLY?: string;
+      // "on" sends Team PI Codex models straight to codex-lb over the CODEX_LB Workers VPC binding
+      // with the CODEX_LB_API_KEY bearer; anything else keeps the signed relay above.
+      ODIE_PRIVATE_EGRESS?: string;
+      CODEX_LB?: Fetcher;
+      CODEX_LB_API_KEY?: string;
       CODING_SESSION_PI_RUNTIME_ENABLED?: string;
 
       // Private internal Sessions control plane (not a discoverable user connector).

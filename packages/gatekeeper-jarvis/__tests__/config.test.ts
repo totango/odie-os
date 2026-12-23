@@ -1,8 +1,10 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import type { ClassifiedTool } from "@gadgets/mcp-shared/tools";
+import { withClient, type ConnectionAccount } from "@gadgets/mcp-shared/connection";
 import {
   applyJarvisToolPolicy,
   hasJarvisConfiguration,
+  jarvisConnectionEnv,
   isJarvisAllowedTool,
   jarvisResource,
   jarvisTokenFor,
@@ -40,6 +42,61 @@ describe("readJarvisConfig", () => {
     expect(readJarvisConfig(env({
       JARVIS_MCP_URL: "https://jarvis.example.com/mcp#tool=query_knowledge",
     }))?.endpoint).toBe("https://jarvis.example.com/mcp");
+  });
+});
+
+describe("ODIE_PRIVATE_EGRESS", () => {
+  const endpoint = "https://jarvis.example.com/api/jarvis/mcp";
+  const account: ConnectionAccount = {
+    async getConnection() { return { authorization: "jarvis-token", sessionId: null, generation: 0 }; },
+    async assertConnectionCurrent() {},
+    async setMcpSessionId() { return true; },
+    async noteCredentialsExpired() {},
+  };
+  // Answers initialize like a Streamable HTTP MCP server and acknowledges notifications.
+  const mcpServer = vi.fn(async (_url: URL, init: RequestInit) => {
+    const message = JSON.parse(String(init.body)) as { id?: unknown };
+    if (message.id === undefined) return new Response(null, { status: 202 });
+    return Response.json({ jsonrpc: "2.0", id: message.id, result: {
+      protocolVersion: "2025-06-18", capabilities: {}, serverInfo: { name: "jarvis", version: "1" },
+    } });
+  });
+  const privateEnv = (overrides: Record<string, unknown> = {}) => ({
+    JARVIS_MCP_URL: endpoint, JARVIS_MCP_TOKEN: "jarvis-token", ODIE_PRIVATE_EGRESS: "on",
+    JARVIS_MCP: { fetch: mcpServer }, ...overrides,
+  }) as unknown as Env;
+
+  it("keeps the HTTPS endpoint identity but needs the binding when on", () => {
+    expect(readJarvisConfig(privateEnv())?.endpoint).toBe(endpoint);
+    expect(readJarvisConfig(privateEnv({ JARVIS_MCP: undefined }))).toBeNull();
+    expect(hasJarvisConfiguration(privateEnv({ JARVIS_MCP: undefined }))).toBe(false);
+    expect(() => jarvisConnectionEnv(privateEnv({ JARVIS_MCP: undefined }))).toThrow("JARVIS_MCP is not configured");
+  });
+
+  it("sends MCP requests over the binding as plain HTTP to the same path", async () => {
+    mcpServer.mockClear();
+    const publicFetch = vi.spyOn(globalThis, "fetch");
+    try {
+      await withClient(jarvisConnectionEnv(privateEnv()), account, endpoint, async () => undefined);
+    } finally {
+      publicFetch.mockRestore();
+    }
+    expect(publicFetch).not.toHaveBeenCalled();
+    expect(mcpServer.mock.calls.map(([url, init]) => [String(url), init.method])).toEqual([
+      ["http://jarvis.example.com/api/jarvis/mcp", "POST"],
+      ["http://jarvis.example.com/api/jarvis/mcp", "POST"],
+    ]);
+    const headers = mcpServer.mock.calls[0]![1].headers as Headers;
+    expect(headers.get("authorization")).toBe("Bearer jarvis-token");
+    expect(headers.get("accept")).toBe("application/json, text/event-stream");
+    expect(mcpServer.mock.calls[0]![1].redirect).toBe("manual");
+  });
+
+  it("leaves the public HTTPS path untouched when off", () => {
+    const off = privateEnv({ ODIE_PRIVATE_EGRESS: "off" });
+    expect(jarvisConnectionEnv(off)).toBe(off);
+    expect(readJarvisConfig(privateEnv({ ODIE_PRIVATE_EGRESS: "off", JARVIS_MCP: undefined }))?.endpoint)
+      .toBe(endpoint);
   });
 });
 

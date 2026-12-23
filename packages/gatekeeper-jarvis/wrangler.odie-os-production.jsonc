@@ -25,8 +25,12 @@
     "REQUEST_BUILD_NOTIFIER_GENERATION": "jarvis-unilyst-prs-v1",
     "JARVIS_MCP_URL": "https://jarvis.unison.totango.com/api/jarvis/mcp",
     "JARVIS_TRUST_ANNOTATIONS": "true",
-    "PRODUCT_FEEDBACK_MCP_URL": "https://jarvis.unison.totango.com/api/jarvis/product-feedback/mcp"
+    "PRODUCT_FEEDBACK_MCP_URL": "https://jarvis.unison.totango.com/api/jarvis/product-feedback/mcp",
+    "ODIE_PRIVATE_EGRESS": "off"
   },
+  "vpc_services": [
+    { "binding": "JARVIS_MCP", "service_id": "PLACEHOLDER-AI-6073-JARVIS-MCP-VPC-SERVICE-ID", "remote": true }
+  ],
   "observability": {
     "enabled": true,
     "head_sampling_rate": 1,

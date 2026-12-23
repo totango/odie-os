@@ -1,6 +1,8 @@
 import type { SupportedResource } from "@gadgets/workshop-shared/gatekeeper";
 import type { ClassifiedTool, ServerTrust } from "@gadgets/mcp-shared/tools";
 import { sameEndpoint } from "@gadgets/mcp-shared/scope";
+import type { ConnectionEnv } from "@gadgets/mcp-shared/connection";
+import { privateEgressEnabled } from "@gadgets/workshop-shared/private-egress";
 import { JARVIS_ALLOWED_TOOLS, type JarvisAllowedTool } from "./policy-types.js";
 export { JARVIS_ALLOWED_TOOLS, type JarvisAllowedTool } from "./policy-types.js";
 
@@ -58,8 +60,31 @@ export function readJarvisConfig(env: Env): JarvisConfig | null {
 
   if (url.protocol !== "https:") return null;
   if (url.username || url.password) return null;
+  if (privateEgressEnabled(env) && !env.JARVIS_MCP) return null;
   url.hash = "";
   return { endpoint: url.toString() };
+}
+
+/**
+ * The environment JARVIS MCP requests use. With `ODIE_PRIVATE_EGRESS=on` every request goes over
+ * the `JARVIS_MCP` Workers VPC binding as plain HTTP to the same host and path, so the configured
+ * HTTPS URL stays the endpoint's identity (resource URLs, approval scopes, policy keys) whichever
+ * path carries it, and flipping the flag needs no reconnect.
+ */
+export function jarvisConnectionEnv<E extends Env>(env: E): E & ConnectionEnv {
+  if (!privateEgressEnabled(env)) return env;
+  const binding = env.JARVIS_MCP;
+  if (!binding) throw new Error("JARVIS_MCP is not configured.");
+  return {
+    ...env,
+    MCP_TRANSPORT: {
+      fetch(input, init) {
+        const url = new URL(input);
+        url.protocol = "http:";
+        return binding.fetch(url, init);
+      },
+    },
+  };
 }
 
 /** Returns the current JARVIS annotation trust tier. Defaults to BYO unless explicitly enabled. */

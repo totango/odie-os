@@ -4,6 +4,8 @@ interface __BaseEnv_Env {
 	JARVIS_MCP_URL?: string;
 	JARVIS_MCP_TOKEN?: string;
 	JARVIS_TRUST_ANNOTATIONS?: string;
+	JARVIS_MCP?: Fetcher;
+	ODIE_PRIVATE_EGRESS?: string;
 	MCP_CLIENT_NAME?: string;
 	PRODUCT_FEEDBACK_MCP_TOKEN?: string;
 	PRODUCT_FEEDBACK_MCP_URL?: string;

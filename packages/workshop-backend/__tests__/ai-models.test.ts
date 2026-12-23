@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { zstdCompressSync } from "node:zlib";
 import type { AiChatAuthorInfo, AiModelConfig } from "@gadgets/workshop-shared/api";
 import { getModel, makeTeamPiCodexFetch, type ModelHandle } from "../src/ai-models.js";
@@ -54,6 +54,8 @@ function env(overrides: Partial<Cloudflare.Env> = {}): Cloudflare.Env {
     ...overrides,
   } as Cloudflare.Env;
 }
+
+const RELAY = { kind: "relay", hmacSecret: "team-pi-secret" } as const;
 
 type CapturedRequest = { url: string; headers: Headers; body: string; bodyBytes: Uint8Array };
 
@@ -512,7 +514,7 @@ describe("Team PI Codex routing", () => {
 
   async function forwardTeamPiRequest(request: Request): Promise<CapturedRequest> {
     const response = await makeTeamPiCodexFetch(
-        TOTANGO_INITIATOR, "team-pi-secret", fetchStub)(request);
+        TOTANGO_INITIATOR, RELAY, fetchStub)(request);
     await response.arrayBuffer();
     return capturedRequests[0];
   }
@@ -648,10 +650,10 @@ describe("Team PI Codex routing", () => {
   });
 
   it("uses one replay ID per model invocation while preserving session affinity", async () => {
-    const firstInvocation = makeTeamPiCodexFetch(TOTANGO_INITIATOR, "team-pi-secret", fetchStub);
+    const firstInvocation = makeTeamPiCodexFetch(TOTANGO_INITIATOR, RELAY, fetchStub);
     await (await firstInvocation(teamPiRequest())).arrayBuffer();
     await (await firstInvocation(teamPiRequest())).arrayBuffer();
-    const secondInvocation = makeTeamPiCodexFetch(TOTANGO_INITIATOR, "team-pi-secret", fetchStub);
+    const secondInvocation = makeTeamPiCodexFetch(TOTANGO_INITIATOR, RELAY, fetchStub);
     await (await secondInvocation(teamPiRequest())).arrayBuffer();
 
     const [firstAttempt, retryAttempt, nextInvocation] = capturedRequests;
@@ -668,7 +670,7 @@ describe("Team PI Codex routing", () => {
   });
 
   it("rejects unsupported methods and content encodings", async () => {
-    const forward = makeTeamPiCodexFetch(TOTANGO_INITIATOR, "team-pi-secret", fetchStub);
+    const forward = makeTeamPiCodexFetch(TOTANGO_INITIATOR, RELAY, fetchStub);
     await expect(forward("https://team-pi.example/api/odie/codex/responses", { method: "GET" }))
         .rejects.toThrow("Team PI Codex only supports POST requests.");
     await expect(forward("https://team-pi.example/api/odie/codex/responses", {
@@ -680,7 +682,7 @@ describe("Team PI Codex routing", () => {
   });
 
   it("bounds compressed and decoded request bodies", async () => {
-    const forward = makeTeamPiCodexFetch(TOTANGO_INITIATOR, "team-pi-secret", fetchStub);
+    const forward = makeTeamPiCodexFetch(TOTANGO_INITIATOR, RELAY, fetchStub);
     await expect(forward("https://team-pi.example/api/odie/codex/responses", {
       method: "POST",
       headers: { "Content-Encoding": "zstd" },
@@ -700,6 +702,104 @@ describe("Team PI Codex routing", () => {
     expect(capturedRequests).toHaveLength(0);
   });
 
+  describe("with ODIE_PRIVATE_EGRESS on", () => {
+    const bindingFetch = vi.fn(fetchStub);
+    const binding = { fetch: bindingFetch } as unknown as Fetcher;
+    const privateEnv = (overrides: Partial<Cloudflare.Env> = {}) => teamPiEnv({
+      ODIE_PRIVATE_EGRESS: "on",
+      CODEX_LB: binding,
+      CODEX_LB_API_KEY: "codex-lb-key",
+      ...overrides,
+    });
+    const PRIVATE = { kind: "private", apiKey: "codex-lb-key", binding } as const;
+    const privateUrl = "http://codex.odie.internal/backend-api/codex/responses";
+
+    beforeEach(() => { bindingFetch.mockClear(); });
+
+    it("needs the binding and key, not the relay secrets", () => {
+      expect(getTeamPiCodexModelList(privateEnv())).not.toHaveLength(0);
+      expect(getTeamPiCodexModelList(privateEnv({ CODEX_LB: undefined }))).toEqual([]);
+      expect(getTeamPiCodexModelList(privateEnv({ CODEX_LB_API_KEY: undefined }))).toEqual([]);
+      expect(getTeamPiCodexModelList(env({
+        ODIE_PRIVATE_EGRESS: "on", CODEX_LB: binding, CODEX_LB_API_KEY: "codex-lb-key",
+      }))).not.toHaveLength(0);
+    });
+
+    it("sends model requests to codex-lb through the binding with only allowlisted headers", async () => {
+      const config = resolveTeamPiCodexModel(privateEnv(), "team-pi-codex/gpt-6-astra")!.config;
+      const handle = getModel(privateEnv(), config, TOTANGO_INITIATOR, { sessionAffinity: "affinity" });
+      expect(handle.model.baseUrl).toBe("http://codex.odie.internal/backend-api");
+      const stream = await handle.stream(handle.model, {
+        messages: [{ role: "user", content: "hello", timestamp: 0 }],
+      }, { maxRetries: 0 });
+      await stream.result();
+
+      expect(bindingFetch).toHaveBeenCalledOnce();
+      const request = capturedRequests[0];
+      expect(request.url).toBe(privateUrl);
+      expect(JSON.parse(request.body)).toMatchObject({ model: "gpt-6-astra", stream: true });
+      expect(Object.fromEntries(request.headers)).toEqual({
+        "accept": "text/event-stream",
+        "authorization": "Bearer codex-lb-key",
+        "content-type": "application/json",
+        "openai-beta": "responses=experimental",
+        "originator": "pi",
+      });
+    }, 15000);
+
+    it("strips session-id and relay signature headers and decodes zstd", async () => {
+      const body = new TextEncoder().encode(JSON.stringify({ model: "gpt-5.6-sol" }));
+      const response = await makeTeamPiCodexFetch(TOTANGO_INITIATOR, PRIVATE)(privateUrl, {
+        method: "POST",
+        headers: { "Content-Encoding": "zstd", "session-id": "stable-session", Cookie: "private=1" },
+        body: zstdCompressSync(body),
+      });
+      await response.arrayBuffer();
+
+      const request = capturedRequests[0];
+      expect(request.bodyBytes).toEqual(body);
+      expect(request.headers.get("session-id")).toBeNull();
+      expect(request.headers.get("cookie")).toBeNull();
+      expect(request.headers.get("content-encoding")).toBeNull();
+      expect([...request.headers.keys()].filter(name => name.startsWith("x-"))).toEqual([]);
+    });
+
+    it("refuses any other codex-lb path or host before calling the binding", async () => {
+      const forward = makeTeamPiCodexFetch(TOTANGO_INITIATOR, PRIVATE);
+      for (const url of [
+        "http://codex.odie.internal/backend-api/wham/usage",
+        "http://codex.odie.internal/internal/drain",
+        "http://codex.odie.internal/backend-api/codex/responses?x=1",
+        "http://elsewhere.internal/backend-api/codex/responses",
+      ]) {
+        await expect(forward(url, { method: "POST", body: "{}" }))
+            .rejects.toThrow("only allows POST /backend-api/codex/responses");
+      }
+      expect(bindingFetch).not.toHaveBeenCalled();
+    });
+
+    it("rejects bodies over the request cap without calling the binding", async () => {
+      const forward = makeTeamPiCodexFetch(TOTANGO_INITIATOR, PRIVATE);
+      await expect(forward(privateUrl, { method: "POST", body: new Uint8Array(20 * 1024 * 1024 + 1) }))
+          .rejects.toThrow("exceeds the 8 MiB decoded limit");
+      await expect(forward(privateUrl, {
+        method: "POST",
+        headers: { "Content-Encoding": "zstd" },
+        body: zstdCompressSync(new Uint8Array(20 * 1024 * 1024 + 1)),
+      })).rejects.toThrow("exceeds the 8 MiB decoded limit");
+      expect(bindingFetch).not.toHaveBeenCalled();
+    });
+
+    it("keeps the signed relay when the flag is off even with the binding bound", async () => {
+      const offEnv = privateEnv({ ODIE_PRIVATE_EGRESS: "off" });
+      const config = resolveTeamPiCodexModel(offEnv, "team-pi-codex/gpt-6-astra")!.config;
+      const request = await captureRequest(getModel(offEnv, config, TOTANGO_INITIATOR));
+      expect(bindingFetch).not.toHaveBeenCalled();
+      expect(request.url).toBe("https://team-pi.example/proxy/codex/responses");
+      await verifyTeamPiSignature(request, "team-pi-secret");
+    }, 15000);
+  });
+
   it("aborts a Team PI request when its total budget expires", async () => {
     const downstream = ((input: RequestInfo | URL, init?: RequestInit) => {
       const request = new Request(input, init);
@@ -708,7 +808,7 @@ describe("Team PI Codex routing", () => {
       });
     }) as typeof fetch;
     const forward = makeTeamPiCodexFetch(
-        TOTANGO_INITIATOR, "team-pi-secret", downstream,
+        TOTANGO_INITIATOR, RELAY, downstream,
         { streamIdleMs: 1000, requestBudgetMs: 20 });
 
     await expect(forward(teamPiRequest()))
@@ -723,7 +823,7 @@ describe("Team PI Codex routing", () => {
       throw new Error("downstream fetch must not start");
     }) as typeof fetch;
     const forward = makeTeamPiCodexFetch(
-        TOTANGO_INITIATOR, "team-pi-secret", downstream,
+        TOTANGO_INITIATOR, RELAY, downstream,
         { streamIdleMs: 1000, requestBudgetMs: 20 });
     const request = new Request("https://team-pi.example/api/odie/codex/responses", {
       method: "POST",
@@ -748,7 +848,7 @@ describe("Team PI Codex routing", () => {
     }) as typeof fetch;
     const caller = new AbortController();
     const forward = makeTeamPiCodexFetch(
-        TOTANGO_INITIATOR, "team-pi-secret", downstream,
+        TOTANGO_INITIATOR, RELAY, downstream,
         { streamIdleMs: 1000, requestBudgetMs: 1000 });
     const reason = new Error("user stopped the turn");
     const response = forward(new Request(teamPiRequest(), { signal: caller.signal }));
@@ -771,7 +871,7 @@ describe("Team PI Codex routing", () => {
       signal: caller.signal,
     });
     const forward = makeTeamPiCodexFetch(
-        TOTANGO_INITIATOR, "team-pi-secret", undefined,
+        TOTANGO_INITIATOR, RELAY, undefined,
         { streamIdleMs: 1000, requestBudgetMs: 1000 });
     const reason = new Error("user stopped the turn");
     const response = forward(request);
@@ -787,7 +887,7 @@ describe("Team PI Codex routing", () => {
       headers: { "Content-Type": "text/event-stream" },
     })) as typeof fetch;
     const forward = makeTeamPiCodexFetch(
-        TOTANGO_INITIATOR, "team-pi-secret", downstream,
+        TOTANGO_INITIATOR, RELAY, downstream,
         { streamIdleMs: 20, requestBudgetMs: 1000 });
 
     const response = await forward(teamPiRequest());

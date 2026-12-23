@@ -29,6 +29,7 @@ import {
   applyJarvisToolPolicy,
   isJarvisAllowedTool,
   hasJarvisConfiguration,
+  jarvisConnectionEnv,
   jarvisTokenFor,
   jarvisTrust,
   readJarvisConfig,
@@ -383,7 +384,7 @@ export class ProductFeedbackNotifierEntrypoint
       async setMcpSessionId() { return true; },
       async noteCredentialsExpired() {},
     };
-    const result = await withClient(env, account, endpoint, async client => {
+    const result = await withClient(jarvisConnectionEnv(env), account, endpoint, async client => {
       try {
         return await client.callTool(PRODUCT_FEEDBACK_SLACK_TOOL, args);
       } finally {
@@ -432,6 +433,10 @@ export class JarvisGatekeeper
 
   protected get trust(): ServerTrust {
     return jarvisTrust(this.env);
+  }
+
+  protected override get connectionEnv() {
+    return jarvisConnectionEnv(this.env);
   }
 
   protected get sessionClass() {

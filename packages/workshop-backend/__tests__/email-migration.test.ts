@@ -225,7 +225,7 @@ describe("persisted domain policy and internal routes", () => {
     expect(policy.emailDomain).toBe("totango.com");
     expect(isTeamPiCodexEligibleUser("a@heyodie.ai", false, migration)).toBe(true);
     expect(isTeamPiCodexEligibleUser("a@heyodie.ai", true, migration)).toBe(false);
-    expect(() => makeTeamPiCodexFetch({ type: "user", id: "a@heyodie.ai", name: "A" }, "test", undefined, {}, migration)).not.toThrow();
-    expect(() => makeTeamPiCodexFetch({ type: "user", id: "a@heyodie.ai", name: "A" }, "test")).toThrow();
+    expect(() => makeTeamPiCodexFetch({ type: "user", id: "a@heyodie.ai", name: "A" }, { kind: "relay", hmacSecret: "test" }, undefined, {}, migration)).not.toThrow();
+    expect(() => makeTeamPiCodexFetch({ type: "user", id: "a@heyodie.ai", name: "A" }, { kind: "relay", hmacSecret: "test" })).toThrow();
   });
 });

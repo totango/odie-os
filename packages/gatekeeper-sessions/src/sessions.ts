@@ -111,7 +111,8 @@ import {
 } from "./product-feedback.js";
 
 import { RequestBuildExecution, type RequestBuildRecord } from "./request-build-execution.js";
-import { boundedBuildModelPayload, canonicalBuildJson, parseRequestBuildPolicy, REQUEST_BUILD_DEPENDENCY_HOSTS, REQUEST_BUILD_MODEL_URL } from "./request-build-policy.js";
+import { boundedBuildModelPayload, canonicalBuildJson, parseRequestBuildPolicy, REQUEST_BUILD_DEPENDENCY_HOSTS, REQUEST_BUILD_MODEL_URL, REQUEST_BUILD_RELAY_URL } from "./request-build-policy.js";
+import { PRIVATE_CODEX_HOST, PRIVATE_CODEX_RESPONSES_URL, PRIVATE_CODEX_SANDBOX_BASE_URL, privateCodexHeaders, privateEgressEnabled } from "@gadgets/workshop-shared/private-egress";
 import type { RequestBuildIntent, RequestBuildExecutionReceipt, RequestBuildArtifact, RequestBuildReadiness } from "@gadgets/workshop-shared/coding-sessions";
 
 export { ContainerProxy, CodingSessionApplicationPreview };
@@ -125,6 +126,8 @@ const OPENCODE_SERVER_MAX_POST_BYTES = 12 * 1024 * 1024;
 const OPENCODE_SERVER_VERSION = 1;
 const TEAM_PI_CODEX_MAX_COMPRESSED_BYTES = 4 * 1024 * 1024;
 const TEAM_PI_CODEX_MAX_DECODED_BYTES = 8 * 1024 * 1024;
+// Sandboxes started before AI-6073 still address the public relay host directly.
+const LEGACY_TEAM_PI_RELAY_HOST = "team-pi-proxy.unison.totango.com";
 const MAX_SESSIONS_PER_USER = 5;
 const MAX_TITLE_LENGTH = 120;
 const GITHUB_ORIGIN = "https://github.com";
@@ -195,6 +198,10 @@ interface Env extends GitHubAppEnv, ApplicationPreviewEnv {
   SESSION_ALLOWED_ORIGIN?: string;
   TEAM_PI_CODEX_BASE_URL?: string;
   TEAM_PI_CODEX_HMAC_SECRET?: string;
+  /** "on" forwards sandbox Codex traffic to codex-lb over CODEX_LB instead of the signed relay. */
+  ODIE_PRIVATE_EGRESS?: string;
+  CODEX_LB?: Fetcher;
+  CODEX_LB_API_KEY?: string;
   CODING_SESSION_PI_RUNTIME_ENABLED?: string;
   CODING_SESSION_DURABLE_LIFECYCLE_ENABLED?: string;
   PRODUCT_FEEDBACK_NOTIFIER?: Service<ProductFeedbackNotifier>;
@@ -385,21 +392,22 @@ export class CodingSessionSandboxStandard4 extends CodingSessionSandbox {}
 /** Deny-by-default sandbox used only for autonomous product-feedback analysis. */
 export class ProductFeedbackSandbox extends CodingSessionSandbox {
   override enableInternet = false;
-  override allowedHosts = ["github.com", "team-pi-proxy.unison.totango.com"];
+  override allowedHosts = ["github.com", PRIVATE_CODEX_HOST, LEGACY_TEAM_PI_RELAY_HOST];
 }
 
 /** Dedicated restricted class on the existing pinned Sandbox SDK; no ordinary-session handlers are changed. */
 export class RequestBuildSandbox extends CodingSessionSandbox {
   override enableInternet = false;
-  override allowedHosts = ["github.com", "team-pi-proxy.unison.totango.com", ...REQUEST_BUILD_DEPENDENCY_HOSTS];
+  override allowedHosts = ["github.com", PRIVATE_CODEX_HOST, ...REQUEST_BUILD_DEPENDENCY_HOSTS];
 }
 
 // Assignment must invoke Container's inherited static setter, which installs these handlers in the
 // registry used by ContainerProxy. A static class field would shadow the setter without registering.
+const forwardCodex = (request: Request, env: Env, ctx: OutboundHandlerContext) =>
+  policyFor(env, ctx.containerId).forwardTeamPiCodexRequest(request);
 const codingSessionOutboundHandlers = {
-  "team-pi-proxy.unison.totango.com":
-    (request: Request, env: Env, ctx: OutboundHandlerContext) =>
-      policyFor(env, ctx.containerId).forwardTeamPiCodexRequest(request),
+  [PRIVATE_CODEX_HOST]: forwardCodex,
+  [LEGACY_TEAM_PI_RELAY_HOST]: forwardCodex,
   [WORKSHOP_MCP_HOST]:
     (request: Request, env: Env, ctx: OutboundHandlerContext) =>
       policyFor(env, ctx.containerId).handleWorkshopMcpRequest(request),
@@ -708,16 +716,28 @@ export class CodingSessionPolicy extends DurableObject<Env> {
     return new Response("Build egress denied.", { status: 403 });
   }
 
-  /** Signs and proxies one Team PI Codex Responses request for the authenticated owner. */
+  /**
+   * Proxies one Codex Responses request for the authenticated owner: to codex-lb over the private
+   * CODEX_LB binding when `ODIE_PRIVATE_EGRESS` is on, otherwise signed to the Team PI relay.
+   */
   async forwardTeamPiCodexRequest(request: Request): Promise<Response> {
     const policy = this.#policy();
     const build = policy.requestBuild;
     if (build) await this.#assertRequestBuildCurrent(build);
-    const baseUrl = required(this.env.TEAM_PI_CODEX_BASE_URL, "TEAM_PI_CODEX_BASE_URL");
-    const secret = required(this.env.TEAM_PI_CODEX_HMAC_SECRET, "TEAM_PI_CODEX_HMAC_SECRET");
-    const expected = new URL("codex/responses", ensureTrailingSlash(baseUrl));
+    const privateEgress = privateEgressEnabled(this.env);
+    const baseUrl = privateEgress ? this.env.TEAM_PI_CODEX_BASE_URL : required(this.env.TEAM_PI_CODEX_BASE_URL, "TEAM_PI_CODEX_BASE_URL");
+    const secret = privateEgress ? undefined : required(this.env.TEAM_PI_CODEX_HMAC_SECRET, "TEAM_PI_CODEX_HMAC_SECRET");
+    const apiKey = privateEgress ? required(this.env.CODEX_LB_API_KEY, "CODEX_LB_API_KEY") : undefined;
+    const binding = privateEgress ? this.env.CODEX_LB : undefined;
+    if (privateEgress && !binding) throw new Error("CODEX_LB is not configured.");
+    const expected = baseUrl ? new URL("codex/responses", ensureTrailingSlash(baseUrl)) : undefined;
+    // The virtual sandbox URL and the relay URL that sandboxes created before AI-6073 still use are
+    // both accepted whichever egress is active, so neither the deploy nor a flag flip strands them.
     const url = new URL(request.url);
-    if (request.method !== "POST" || url.origin !== expected.origin || url.pathname !== expected.pathname) {
+    const sandboxUrl = new URL(REQUEST_BUILD_MODEL_URL);
+    const allowed = [sandboxUrl, expected].some(target =>
+      target !== undefined && url.origin === target.origin && url.pathname === target.pathname);
+    if (request.method !== "POST" || !allowed) {
       return new Response("Codex request is not allowed.", { status: 403 });
     }
 
@@ -748,7 +768,7 @@ export class CodingSessionPolicy extends DurableObject<Env> {
       }
     }
     if (build) {
-      if (expected.href !== REQUEST_BUILD_MODEL_URL) return new Response("Build relay is not configured.", { status: 503 });
+      if (!binding && expected!.href !== REQUEST_BUILD_RELAY_URL) return new Response("Build relay is not configured.", { status: 503 });
       try {
         body = new TextEncoder().encode(boundedBuildModelPayload(body, build.intent.policy));
         const decision = await this.env.WORKSHOP_TOOLS.authorizeRequestBuild(build.owner, {
@@ -763,37 +783,12 @@ export class CodingSessionPolicy extends DurableObject<Env> {
         this.ctx.storage.kv.put("build-model-usage", { calls: usage.calls + 1, spend: usage.spend + build.intent.policy.callChargeMicros });
       } catch { return new Response("Build model request denied.", { status: 403 }); }
     }
-    const timestamp = Date.now().toString();
-    const clientRequestId = crypto.randomUUID();
-    const sessionId = this.ctx.id.toString();
-    const user = policy.owner.email.toLowerCase();
-    const canonical = [
-      "odie-v1",
-      "team-pi-codex",
-      "POST",
-      "/api/odie/codex/responses",
-      timestamp,
-      user,
-      sessionId,
-      clientRequestId,
-      await sha256Hex(body),
-    ].join("\n");
-    const headers = new Headers();
-    for (const name of ["Content-Type", "Accept", "OpenAI-Beta", "Originator"]) {
-      const value = request.headers.get(name);
-      if (value !== null) headers.set(name, value);
-    }
-    headers.set("Content-Encoding", "identity");
-    headers.set("session-id", sessionId);
-    headers.set("x-client-request-id", clientRequestId);
-    headers.set("x-team-pi-odie-key-id", "odie-v1");
-    headers.set("x-team-pi-odie-audience", "team-pi-codex");
-    headers.set("x-team-pi-odie-timestamp", timestamp);
-    headers.set("x-team-pi-odie-user", user);
-    headers.set("x-team-pi-odie-signature", `v1=${await hmacBase64Url(secret, canonical)}`);
-    const response = await fetch(expected, { method: "POST", headers, body, redirect: "manual",
-      ...(build ? { signal: AbortSignal.timeout(Math.max(1, build.deadline - Date.now())) } : {}),
-    });
+    const signal = build ? AbortSignal.timeout(Math.max(1, build.deadline - Date.now())) : undefined;
+    const response = binding
+      ? await binding.fetch(PRIVATE_CODEX_RESPONSES_URL, {
+        method: "POST", headers: privateCodexHeaders(apiKey!), body, redirect: "manual", ...(signal ? { signal } : {}),
+      })
+      : await this.#fetchTeamPiRelay(expected!, secret!, policy.owner.email, request.headers, body, signal);
     if (build) {
       const bytes = await readBoundedBody(response.body, build.intent.policy.outputBytes);
       if (!bytes || response.status >= 300 && response.status < 400) return new Response("Build model response rejected.", { status: 502 });
@@ -807,6 +802,41 @@ export class CodingSessionPolicy extends DurableObject<Env> {
       });
     }
     return response;
+  }
+
+  async #fetchTeamPiRelay(
+    expected: URL, secret: string, email: string, requestHeaders: Headers, body: Uint8Array,
+    signal: AbortSignal | undefined,
+  ): Promise<Response> {
+    const timestamp = Date.now().toString();
+    const clientRequestId = crypto.randomUUID();
+    const sessionId = this.ctx.id.toString();
+    const user = email.toLowerCase();
+    const canonical = [
+      "odie-v1",
+      "team-pi-codex",
+      "POST",
+      "/api/odie/codex/responses",
+      timestamp,
+      user,
+      sessionId,
+      clientRequestId,
+      await sha256Hex(body),
+    ].join("\n");
+    const headers = new Headers();
+    for (const name of ["Content-Type", "Accept", "OpenAI-Beta", "Originator"]) {
+      const value = requestHeaders.get(name);
+      if (value !== null) headers.set(name, value);
+    }
+    headers.set("Content-Encoding", "identity");
+    headers.set("session-id", sessionId);
+    headers.set("x-client-request-id", clientRequestId);
+    headers.set("x-team-pi-odie-key-id", "odie-v1");
+    headers.set("x-team-pi-odie-audience", "team-pi-codex");
+    headers.set("x-team-pi-odie-timestamp", timestamp);
+    headers.set("x-team-pi-odie-user", user);
+    headers.set("x-team-pi-odie-signature", `v1=${await hmacBase64Url(secret, canonical)}`);
+    return fetch(expected, { method: "POST", headers, body, redirect: "manual", ...(signal ? { signal } : {}) });
   }
 
   /** Terminates the session-scoped Workshop MCP protocol without exposing account credentials. */
@@ -3543,10 +3573,15 @@ export function requestBuildReadiness(env: Env): RequestBuildReadiness {
   if (!env.REQUEST_BUILD_SANDBOX) reasons.push("BUILD_SANDBOX_BINDING_MISSING");
   if (!env.WORKSHOP_TOOLS) reasons.push("BUILD_AUTHORIZATION_BINDING_MISSING");
   if (!hasGitHubAppConfiguration(env)) reasons.push("BUILD_REPOSITORY_CREDENTIALS_MISSING");
-  if (!env.TEAM_PI_CODEX_HMAC_SECRET) reasons.push("BUILD_MODEL_CREDENTIALS_MISSING");
-  try {
-    if (new URL("codex/responses", ensureTrailingSlash(env.TEAM_PI_CODEX_BASE_URL ?? "")).href !== REQUEST_BUILD_MODEL_URL) reasons.push("BUILD_MODEL_RELAY_UNCONFIGURED");
-  } catch { reasons.push("BUILD_MODEL_RELAY_UNCONFIGURED"); }
+  if (privateEgressEnabled(env)) {
+    if (!env.CODEX_LB_API_KEY) reasons.push("BUILD_MODEL_CREDENTIALS_MISSING");
+    if (!env.CODEX_LB) reasons.push("BUILD_MODEL_RELAY_UNCONFIGURED");
+  } else {
+    if (!env.TEAM_PI_CODEX_HMAC_SECRET) reasons.push("BUILD_MODEL_CREDENTIALS_MISSING");
+    try {
+      if (new URL("codex/responses", ensureTrailingSlash(env.TEAM_PI_CODEX_BASE_URL ?? "")).href !== REQUEST_BUILD_RELAY_URL) reasons.push("BUILD_MODEL_RELAY_UNCONFIGURED");
+    } catch { reasons.push("BUILD_MODEL_RELAY_UNCONFIGURED"); }
+  }
   return { ...parsed, protocolVersion: "request-build-git-data-v1", ready: reasons.length === 0, reasons };
 }
 
@@ -3780,8 +3815,21 @@ function arraysEqual(left: readonly string[], right: readonly string[]): boolean
 function assertRuntimeConfigured(env: Env, runtime: CodingSessionRuntime): void {
   assertRuntimeEnabled(runtime, env.CODING_SESSION_PI_RUNTIME_ENABLED);
   if (runtime === "opencode") return;
+  if (privateEgressEnabled(env)) {
+    if (!env.CODEX_LB) throw new Error("CODEX_LB is not configured.");
+    required(env.CODEX_LB_API_KEY, "CODEX_LB_API_KEY");
+    return;
+  }
   required(env.TEAM_PI_CODEX_BASE_URL, "TEAM_PI_CODEX_BASE_URL");
   required(env.TEAM_PI_CODEX_HMAC_SECRET, "TEAM_PI_CODEX_HMAC_SECRET");
+}
+
+/** Sandbox-facing Codex base URL, present only when the selected egress is configured. */
+function sandboxCodexBaseUrl(env: Env): string | undefined {
+  const configured = privateEgressEnabled(env)
+    ? env.CODEX_LB && env.CODEX_LB_API_KEY
+    : env.TEAM_PI_CODEX_BASE_URL;
+  return configured ? PRIVATE_CODEX_SANDBOX_BASE_URL : undefined;
 }
 
 function opencodeEnvironment(
@@ -3789,7 +3837,7 @@ function opencodeEnvironment(
   customization: OpenCodeUserCustomization,
   includeWorkshopMcp = true,
 ): Record<string, string> {
-  const baseUrl = env.TEAM_PI_CODEX_BASE_URL;
+  const baseUrl = sandboxCodexBaseUrl(env);
   const provider = baseUrl ? {
     enabled_providers: ["openai"],
     provider: {
@@ -3871,7 +3919,7 @@ async function materializePiRuntime(
   },
   env: Env,
 ): Promise<void> {
-  const baseUrl = required(env.TEAM_PI_CODEX_BASE_URL, "TEAM_PI_CODEX_BASE_URL");
+  const baseUrl = required(sandboxCodexBaseUrl(env), "Managed Codex egress");
   await sandbox.mkdir(PI_CONFIG_DIR, { recursive: true });
   await sandbox.writeFile(PI_EXTENSION_PATH, piExtensionSource(baseUrl));
 }
@@ -3880,7 +3928,7 @@ async function materializePrimeAgentRuntime(
   sandbox: Parameters<typeof materializePiRuntime>[0],
   env: Env,
 ): Promise<void> {
-  const baseUrl = required(env.TEAM_PI_CODEX_BASE_URL, "TEAM_PI_CODEX_BASE_URL");
+  const baseUrl = required(sandboxCodexBaseUrl(env), "Managed Codex egress");
   await sandbox.mkdir(PRIME_AGENT_CONFIG_DIR, { recursive: true });
   await sandbox.writeFile(PRIME_AGENT_EXTENSION_PATH, primeAgentExtensionSource(baseUrl));
   await sandbox.writeFile(`${PRIME_AGENT_CONFIG_DIR}/settings.json`, JSON.stringify(primeAgentSettings()));
