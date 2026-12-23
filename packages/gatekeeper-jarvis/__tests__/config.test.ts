@@ -93,6 +93,14 @@ describe("ODIE_PRIVATE_EGRESS", () => {
     expect(mcpServer.mock.calls[0]![1].redirect).toBe("manual");
   });
 
+  it("never sends another endpoint's bearer to the JARVIS_MCP service", async () => {
+    mcpServer.mockClear();
+    await expect(withClient(jarvisConnectionEnv(privateEnv()), account,
+      "https://feedback.example.com/api/jarvis/product-feedback/mcp", async () => undefined))
+      .rejects.toBeInstanceOf(McpCallNotDispatchedError);
+    expect(mcpServer).not.toHaveBeenCalled();
+  });
+
   it("leaves the public HTTPS path untouched when off", () => {
     const off = privateEnv({ ODIE_PRIVATE_EGRESS: "off" });
     expect(jarvisConnectionEnv(off)).toBe(off);

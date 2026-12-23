@@ -16,6 +16,8 @@ export type RequestBuildRecord = RequestBuildExecutionReceipt & {
 /** Registry-owned adapters; production supplies real binding/SDK operations, tests substitute only providers. */
 export interface RequestBuildExecutionDependencies {
   readiness(): RequestBuildReadiness;
+  /** Model URL written into the runner: the virtual host when private egress is on, else the relay. */
+  modelUrl(): string;
   authorize: CodingSessionToolHost["authorizeRequestBuild"];
   contextFile: CodingSessionToolHost["readRequestBuildContextFile"];
   sandbox(record: RequestBuildRecord): RequestBuildSandboxClient;
@@ -250,7 +252,7 @@ export class RequestBuildExecution {
       await this.deps.configure(record);
       const sandbox = this.deps.sandbox(record);
       await sandbox.mkdir("/workspace/.request-build", { recursive: true });
-      await sandbox.writeFile("/workspace/.request-build/runner.mjs", requestBuildRunnerSource(record.intent));
+      await sandbox.writeFile("/workspace/.request-build/runner.mjs", requestBuildRunnerSource(record.intent, this.deps.modelUrl()));
       await this.#launch(record, "clone_launch", "clone_wait", requestBuildCloneCommand(record.intent)); return;
     }
     if (record.stage.endsWith("_launch")) {

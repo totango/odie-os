@@ -77,11 +77,18 @@ export function jarvisConnectionEnv<E extends Env>(env: E): E & ConnectionEnv {
   const binding = env.JARVIS_MCP;
   // Nothing was sent, so an approved action must stay retryable rather than outcome-unknown.
   if (!binding) throw new McpCallNotDispatchedError("JARVIS_MCP is not configured.");
+  const endpoint = readJarvisConfig(env)?.endpoint;
+  const origin = endpoint && new URL(endpoint).origin;
   return {
     ...env,
     MCP_TRANSPORT: {
       fetch(input, init) {
         const url = new URL(input);
+        // The binding pins the JARVIS_MCP_URL service; never hand another endpoint's bearer to it.
+        if (url.origin !== origin) {
+          return Promise.reject(new McpCallNotDispatchedError(
+              "JARVIS_MCP only carries requests to the JARVIS_MCP_URL origin."));
+        }
         url.protocol = "http:";
         return binding.fetch(url, init);
       },

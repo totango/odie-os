@@ -1332,6 +1332,9 @@ export class CodingSessionRegistry extends DurableObject<Env> {
   #requestBuilds(): RequestBuildExecution {
     return this.#buildExecution ??= new RequestBuildExecution(this.ctx.storage, {
       readiness: () => requestBuildReadiness(this.env),
+      // With the flag off builds keep the relay URL, so a rollback to a Worker without the virtual
+      // host cannot strand a running build; the current Worker accepts both.
+      modelUrl: () => privateEgressEnabled(this.env) ? REQUEST_BUILD_MODEL_URL : REQUEST_BUILD_RELAY_URL,
       authorize: (owner, request) => this.env.WORKSHOP_TOOLS.authorizeRequestBuild(owner, request),
       contextFile: (owner, request, fileId) => this.env.WORKSHOP_TOOLS.readRequestBuildContextFile(owner, request, fileId),
       sandbox: record => getSandbox(this.env.REQUEST_BUILD_SANDBOX, record.sandboxId),

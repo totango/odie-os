@@ -131,7 +131,8 @@ describe("request-build policy", () => {
     }
   });
   it("materializes only SDK, owned loader/settings/toolset and ephemeral session", async () => {
-    const source = requestBuildRunnerSource(await intent());
+    const source = requestBuildRunnerSource(await intent(), "https://team-pi-proxy.unison.totango.com/api/odie/codex/responses");
+    expect(source).toContain('baseUrl:"https://team-pi-proxy.unison.totango.com/api/odie/codex"');
     expect(source).toContain("createAgentSession"); expect(source).toContain("createExtensionRuntime");
     expect(source).toContain("SessionManager.inMemory"); expect(source).toContain("modelsPath:null");
     expect(source).not.toContain("DefaultResourceLoader"); expect(source).not.toContain("spawn(");
