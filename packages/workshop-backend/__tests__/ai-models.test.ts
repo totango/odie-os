@@ -775,6 +775,23 @@ describe("Team PI Codex routing", () => {
       expect((bindingFetch.mock.calls[0]![0] as Request).redirect).toBe("manual");
     });
 
+    it("reports a stream that codex-lb closes without a terminal event as an error", async () => {
+      const item = {id: "msg-fixture", type: "message", role: "assistant",
+        content: [{type: "output_text", text: "Partial"}]};
+      bindingFetch.mockImplementationOnce(async () => new Response(
+        `data: ${JSON.stringify({type: "response.output_item.done", output_index: 0, item})}\n\n`,
+        {headers: {"content-type": "text/event-stream"}}));
+      const config = resolveTeamPiCodexModel(privateEnv(), "team-pi-codex/gpt-6-astra")!.config;
+      const handle = getModel(privateEnv(), config, TOTANGO_INITIATOR);
+      const stream = await handle.stream(handle.model, {
+        messages: [{ role: "user", content: "hello", timestamp: 0 }],
+      }, { maxRetries: 0, thinking: false });
+      const message = await stream.result();
+      expect(bindingFetch).toHaveBeenCalledOnce();
+      expect(message.stopReason).toBe("error");
+      expect(message.errorMessage).toContain("ended before a terminal response event");
+    }, 15000);
+
     it("rejects a redirect from codex-lb instead of following it", async () => {
       bindingFetch.mockImplementationOnce(async () => new Response(null, {
         status: 307, headers: { location: "http://codex.odie.internal/internal/drain" },

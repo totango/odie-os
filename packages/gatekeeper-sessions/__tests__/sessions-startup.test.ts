@@ -777,6 +777,14 @@ describe("coding session asynchronous startup", () => {
       expect((await policy.forwardTeamPiCodexRequest(new Request(sandboxUrl, { method: "POST", body: "{}" }))).status).toBe(200);
     });
 
+    it("relays a truncated codex-lb stream byte-for-byte, without synthesizing a terminal event", async () => {
+      const { policy, binding } = privatePolicy();
+      const truncated = 'data: {"type":"response.output_text.delta","delta":"Part"}\n\n';
+      binding.fetch.mockResolvedValueOnce(new Response(truncated, { headers: { "content-type": "text/event-stream" } }));
+      const response = await policy.forwardTeamPiCodexRequest(new Request(sandboxUrl, { method: "POST", body: "{}" }));
+      expect(await response.text()).toBe(truncated);
+    });
+
     it("never hands a codex-lb redirect back to the sandbox", async () => {
       const { policy, binding } = privatePolicy();
       binding.fetch.mockResolvedValueOnce(new Response(null, { status: 307, headers: { location: "http://codex.odie.internal/internal/drain" } }));
