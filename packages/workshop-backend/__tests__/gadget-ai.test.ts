@@ -20,7 +20,7 @@ beforeAll(async () => {
 }, 300_000);
 
 describe("viewer-authenticated Gadget AI", () => {
-  it("signs a shared Gadget request as the viewer, not the owner, without an organization", async () => {
+  it("runs a shared Gadget request as the viewer, not the owner, without an organization", async () => {
     const ownerEmail = `ai-owner-${crypto.randomUUID()}@totango.com`;
     const viewerEmail = `ai-viewer-${crypto.randomUUID()}@totango.com`;
     const owner = env.TEST_USER.getByName(ownerEmail);
@@ -54,8 +54,8 @@ describe("viewer-authenticated Gadget AI", () => {
     await expect(gadget.runAi({prompt: "Explain gravity"}))
       .resolves.toBe("Gravity is attraction between masses.");
     expect(requests).toHaveLength(1);
-    expect(requests[0].headers.get("x-team-pi-odie-user")).toBe(viewerEmail);
-    expect(requests[0].headers.get("x-team-pi-odie-signature")).toMatch(/^v1=.+/);
+    expect(requests[0].url).toBe("http://codex.odie.internal/backend-api/codex/responses");
+    expect(requests[0].headers.get("authorization")).toBe("Bearer codex-lb-key");
     expect((await owner.checkDailyLlmCount(1000)).used).toBe(0);
     expect((await viewer.checkDailyLlmCount(1000)).used).toBe(1);
     await expect(viewerSession.newAiModelGatekeeper("team-pi-codex/gpt-6-astra"))

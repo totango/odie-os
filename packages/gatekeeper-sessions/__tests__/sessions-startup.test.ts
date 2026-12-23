@@ -374,8 +374,8 @@ describe("coding session asynchronous startup", () => {
     const tools = { prepareSessionStartup: vi.fn() };
     registry.env = {
       CODING_SESSION_PI_RUNTIME_ENABLED: "true",
-      TEAM_PI_CODEX_BASE_URL: "https://model.example.test",
-      TEAM_PI_CODEX_HMAC_SECRET: "fixture-secret",
+      CODEX_LB: { fetch: vi.fn() },
+      CODEX_LB_API_KEY: "fixture-secret",
       SESSION_SANDBOX: { idFromName: (id: string) => ({ toString: () => id }) },
       SESSION_POLICIES: { idFromName: (id: string) => id, get: () => policy },
       WORKSHOP_TOOLS: tools,
@@ -509,8 +509,8 @@ describe("coding session asynchronous startup", () => {
       SESSION_POLICIES: { idFromName: (id: string) => id, get: () => policy },
       WORKSHOP_TOOLS: { prepareSessionStartup: vi.fn() },
       CODING_SESSION_PI_RUNTIME_ENABLED: "true",
-      TEAM_PI_CODEX_BASE_URL: "https://team-pi-proxy.unison.totango.com/api/odie",
-      TEAM_PI_CODEX_HMAC_SECRET: "worker-secret",
+      CODEX_LB: { fetch: vi.fn() },
+      CODEX_LB_API_KEY: "worker-secret",
     };
     registry.ctx = { storage: {
       kv, ...createAlarmStorage(),
@@ -644,11 +644,11 @@ describe("coding session asynchronous startup", () => {
     expect(config.small_model).toBeUndefined();
   });
 
-  it("materializes and launches Prime Agent without exposing relay credentials", async () => {
+  it("materializes and launches Prime Agent without exposing the codex-lb key", async () => {
     const { policy, kv } = createPolicy();
     const sandbox = createStartupSandbox();
-    policy.env.TEAM_PI_CODEX_BASE_URL = "https://team-pi-proxy.unison.totango.com/api/odie";
-    policy.env.TEAM_PI_CODEX_HMAC_SECRET = "worker-only-secret";
+    policy.env.CODEX_LB = { fetch: vi.fn() };
+    policy.env.CODEX_LB_API_KEY = "worker-only-secret";
     kv.put("policy", {
       sessionId: "session-1",
       sandboxId: "sandbox-1",
@@ -684,13 +684,12 @@ describe("coding session asynchronous startup", () => {
 
   it("enforces separate encoded and decoded Team PI Codex request limits", async () => {
     const { policy } = createPolicy();
-    policy.env.TEAM_PI_CODEX_BASE_URL = "https://team-pi.example.test/api/odie";
-    policy.env.TEAM_PI_CODEX_HMAC_SECRET = "worker-only-secret";
-    const fetchMock = vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response(null, { status: 204 }));
+    const fetchMock = vi.fn(async (_url: string, _init: RequestInit) => new Response(null, { status: 204 }));
+    Object.assign(policy.env, { CODEX_LB: { fetch: fetchMock }, CODEX_LB_API_KEY: "worker-only-secret" });
 
     const identityBody = new Uint8Array(4 * 1024 * 1024 + 1);
     const identity = await policy.forwardTeamPiCodexRequest(new Request(
-      "https://team-pi.example.test/api/odie/codex/responses",
+      "https://codex.odie.internal/backend-api/codex/responses",
       { method: "POST", body: identityBody },
     ));
     expect(identity.status).toBe(204);
@@ -699,7 +698,7 @@ describe("coding session asynchronous startup", () => {
 
     const compressedOverflow = zstdCompressSync(new Uint8Array(8 * 1024 * 1024 + 1));
     const overflow = await policy.forwardTeamPiCodexRequest(new Request(
-      "https://team-pi.example.test/api/odie/codex/responses",
+      "https://codex.odie.internal/backend-api/codex/responses",
       { method: "POST", body: compressedOverflow, headers: { "Content-Encoding": "zstd" } },
     ));
     expect(overflow.status).toBe(413);
@@ -708,34 +707,31 @@ describe("coding session asynchronous startup", () => {
 
   it("rejects malformed or oversized compressed Team PI Codex requests", async () => {
     const { policy } = createPolicy();
-    policy.env.TEAM_PI_CODEX_BASE_URL = "https://team-pi.example.test/api/odie";
-    policy.env.TEAM_PI_CODEX_HMAC_SECRET = "worker-only-secret";
-    const fetchMock = vi.spyOn(globalThis, "fetch");
+    const fetchMock = vi.fn();
+    Object.assign(policy.env, { CODEX_LB: { fetch: fetchMock }, CODEX_LB_API_KEY: "worker-only-secret" });
 
     const malformed = await policy.forwardTeamPiCodexRequest(new Request(
-      "https://team-pi.example.test/api/odie/codex/responses",
+      "https://codex.odie.internal/backend-api/codex/responses",
       { method: "POST", body: "not-zstd", headers: { "Content-Encoding": "zstd" } },
     ));
     expect(malformed.status).toBe(400);
 
     const oversized = await policy.forwardTeamPiCodexRequest(new Request(
-      "https://team-pi.example.test/api/odie/codex/responses",
+      "https://codex.odie.internal/backend-api/codex/responses",
       { method: "POST", body: new Uint8Array(4 * 1024 * 1024 + 1), headers: { "Content-Encoding": "zstd" } },
     ));
     expect(oversized.status).toBe(413);
     expect(fetchMock).not.toHaveBeenCalled();
   });
 
-  describe("with ODIE_PRIVATE_EGRESS on", () => {
+  describe("managed Codex over CODEX_LB", () => {
     const sandboxUrl = "https://codex.odie.internal/backend-api/codex/responses";
     function privatePolicy() {
       const created = createPolicy();
       const binding = { fetch: vi.fn(async (_url: string, _init: RequestInit) => new Response("data: ok\n\n", { status: 200 })) };
       Object.assign(created.policy.env, {
-        ODIE_PRIVATE_EGRESS: "on",
         CODEX_LB: binding,
         CODEX_LB_API_KEY: "codex-lb-key",
-        TEAM_PI_CODEX_BASE_URL: "disabled",
       });
       return { ...created, binding, publicFetch: vi.spyOn(globalThis, "fetch") };
     }
@@ -743,17 +739,15 @@ describe("coding session asynchronous startup", () => {
     it("forwards over the CODEX_LB binding with only allowlisted headers and no session-id", async () => {
       const { policy, binding, publicFetch } = privatePolicy();
       const body = new TextEncoder().encode(JSON.stringify({ model: "gpt-6-astra" }));
-      for (const url of [sandboxUrl, "https://team-pi-proxy.unison.totango.com/api/odie/codex/responses"]) {
-        const response = await policy.forwardTeamPiCodexRequest(new Request(url, {
-          method: "POST",
-          headers: { "Content-Encoding": "zstd", "session-id": "sandbox-session", Authorization: "Bearer synthetic", Cookie: "x=1" },
-          body: zstdCompressSync(body),
-        }));
-        expect(response.status).toBe(200);
-      }
+      const response = await policy.forwardTeamPiCodexRequest(new Request(sandboxUrl, {
+        method: "POST",
+        headers: { "Content-Encoding": "zstd", "session-id": "sandbox-session", Authorization: "Bearer synthetic", Cookie: "x=1" },
+        body: zstdCompressSync(body),
+      }));
+      expect(response.status).toBe(200);
 
       expect(publicFetch).not.toHaveBeenCalled();
-      expect(binding.fetch).toHaveBeenCalledTimes(2);
+      expect(binding.fetch).toHaveBeenCalledOnce();
       const [url, init] = binding.fetch.mock.calls[0]!;
       expect(url).toBe("http://codex.odie.internal/backend-api/codex/responses");
       expect(init.body).toEqual(body);
@@ -766,15 +760,13 @@ describe("coding session asynchronous startup", () => {
       });
     });
 
-    it("still accepts a sandbox on a custom configured relay path, and ignores an unparseable one", async () => {
-      const { policy, binding } = privatePolicy();
-      policy.env.TEAM_PI_CODEX_BASE_URL = "https://team-pi.example.test/custom/odie";
-      const custom = await policy.forwardTeamPiCodexRequest(new Request(
-        "https://team-pi.example.test/custom/odie/codex/responses", { method: "POST", body: "{}" }));
-      expect(custom.status).toBe(200);
-      expect(binding.fetch.mock.calls[0]![0]).toBe("http://codex.odie.internal/backend-api/codex/responses");
-      policy.env.TEAM_PI_CODEX_BASE_URL = "disabled";
-      expect((await policy.forwardTeamPiCodexRequest(new Request(sandboxUrl, { method: "POST", body: "{}" }))).status).toBe(200);
+    it("rejects the retired team-pi-proxy relay URL", async () => {
+      const { policy, binding, publicFetch } = privatePolicy();
+      const legacy = await policy.forwardTeamPiCodexRequest(new Request(
+        "https://team-pi-proxy.unison.totango.com/api/odie/codex/responses", { method: "POST", body: "{}" }));
+      expect(legacy.status).toBe(403);
+      expect(binding.fetch).not.toHaveBeenCalled();
+      expect(publicFetch).not.toHaveBeenCalled();
     });
 
     it("relays a truncated codex-lb stream byte-for-byte, without synthesizing a terminal event", async () => {
@@ -814,24 +806,8 @@ describe("coding session asynchronous startup", () => {
       expect(publicFetch).not.toHaveBeenCalled();
     });
 
-    it("signs to the relay instead when the flag is off", async () => {
-      const { policy, binding, publicFetch } = privatePolicy();
-      policy.env.ODIE_PRIVATE_EGRESS = "off";
-      policy.env.TEAM_PI_CODEX_BASE_URL = "https://team-pi.example.test/api/odie";
-      policy.env.TEAM_PI_CODEX_HMAC_SECRET = "worker-only-secret";
-      publicFetch.mockResolvedValue(new Response(null, { status: 204 }));
-
-      const response = await policy.forwardTeamPiCodexRequest(new Request(sandboxUrl, { method: "POST", body: "{}" }));
-
-      expect(response.status).toBe(204);
-      expect(binding.fetch).not.toHaveBeenCalled();
-      expect(String(publicFetch.mock.calls[0]![0])).toBe("https://team-pi.example.test/api/odie/codex/responses");
-      expect((publicFetch.mock.calls[0]![1]!.headers as Headers).get("x-team-pi-odie-signature")).toMatch(/^v1=/);
-    });
-
-    it("configures sandboxes and build readiness without relay secrets", async () => {
+    it("configures sandboxes and build readiness from the binding and key", async () => {
       const { policy, kv } = privatePolicy();
-      delete policy.env.TEAM_PI_CODEX_BASE_URL;
       const sandbox = createStartupSandbox();
       kv.put("policy", {
         sessionId: "session-1", sandboxId: "sandbox-1", runtime: "prime-agent",
@@ -849,23 +825,6 @@ describe("coding session asynchronous startup", () => {
       expect(readiness(policy.env)).not.toContain("BUILD_MODEL_RELAY_UNCONFIGURED");
       expect(readiness({ ...policy.env, CODEX_LB: undefined })).toContain("BUILD_MODEL_RELAY_UNCONFIGURED");
       expect(readiness({ ...policy.env, CODEX_LB_API_KEY: undefined })).toContain("BUILD_MODEL_CREDENTIALS_MISSING");
-    });
-
-    it("keeps the relay URL in new sandboxes while the flag is off, so a rollback cannot strand them", async () => {
-      const { policy, kv } = privatePolicy();
-      Object.assign(policy.env, { ODIE_PRIVATE_EGRESS: "off", TEAM_PI_CODEX_BASE_URL: "https://team-pi-proxy.unison.totango.com/api/odie", TEAM_PI_CODEX_HMAC_SECRET: "worker-only-secret" });
-      const sandbox = createStartupSandbox();
-      kv.put("policy", {
-        sessionId: "session-1", sandboxId: "sandbox-1", runtime: "prime-agent",
-        owner: { userId: "user-1", email: "user@example.com" }, repositories: ["jarvis"],
-      });
-      kv.put("startup", startupRecord({ runtime: "prime-agent", phase: "materialize" }));
-
-      await policy.alarm();
-
-      const written = sandbox.writeFile.mock.calls.map(([, content]) => String(content)).join("\n");
-      expect(written).toContain('baseUrl: "https://team-pi-proxy.unison.totango.com/api/odie/codex"');
-      expect(written).not.toContain("codex.odie.internal");
     });
   });
 
@@ -2597,7 +2556,8 @@ describe("coding session asynchronous startup", () => {
       SESSION_SANDBOX: { idFromName: (id: string) => ({ toString: () => id }) },
       SESSION_POLICIES: { idFromName: (id: string) => id, get: () => policy },
       WORKSHOP_TOOLS: tools,
-      TEAM_PI_CODEX_BASE_URL: "https://team-pi.example.test/",
+      CODEX_LB: { fetch: vi.fn() },
+      CODEX_LB_API_KEY: "codex-lb-key",
     };
     const process = processHandle("opencode-server-1", "running");
     const sandbox = {
@@ -3239,12 +3199,10 @@ describe("restricted Code Session policy and ordinary API isolation", () => {
     build.intent.policy={...build.intent.policy,...limits};const {policy,kv,registry,tools}=createPolicy();
     Object.assign(registry,{isCurrentRequestBuild:vi.fn(async()=>true)});
     Object.assign(tools,{authorizeRequestBuild:vi.fn(async()=>({allowed:true,intentHash:build.intentHash,sessionId:build.sessionId,generation:build.generation}))});
-    policy.env.TEAM_PI_CODEX_BASE_URL="https://team-pi-proxy.unison.totango.com/api/odie/";
-    policy.env.TEAM_PI_CODEX_HMAC_SECRET="fixture-not-a-credential";
-    kv.put("policy",{sessionId:build.sessionId,owner:build.owner,requestBuild:build});
     const fetcher=vi.fn(async()=>new Response("data: fixture\n\n",{headers:{"content-type":"text/event-stream"}}));
-    const original=globalThis.fetch;globalThis.fetch=fetcher;
-    try {
+    Object.assign(policy.env,{CODEX_LB:{fetch:fetcher},CODEX_LB_API_KEY:"fixture-not-a-credential"});
+    kv.put("policy",{sessionId:build.sessionId,owner:build.owner,requestBuild:build});
+    {
       const responses=await Promise.all([policy.forwardRequestBuildEgress(restrictedModelRequest()),policy.forwardRequestBuildEgress(restrictedModelRequest())]);
       expect(responses.map(r=>r.status).toSorted()).toEqual([200,403]);expect(fetcher).toHaveBeenCalledTimes(1);
       expect(kv.get("build-model-usage")).toEqual({calls:1,spend:1000});
@@ -3254,24 +3212,19 @@ describe("restricted Code Session policy and ordinary API isolation", () => {
       policy.disableRequestBuild(build.intentHash);
       expect((await policy.forwardRequestBuildEgress(restrictedModelRequest())).status).toBe(403);
       expect(fetcher).toHaveBeenCalledTimes(1);
-    } finally {globalThis.fetch=original;}
+    }
   });
-  it("routes a build started before AI-6073 on the legacy relay URL through the same model gate", async () => {
+  it("denies the retired team-pi-proxy relay URL to builds before authorization", async () => {
     const build=await restrictedRecord();const {policy,kv,registry,tools}=createPolicy();
     Object.assign(registry,{isCurrentRequestBuild:vi.fn(async()=>true)});
-    const authorizeRequestBuild=vi.fn(async()=>({allowed:true,intentHash:build.intentHash,sessionId:build.sessionId,generation:build.generation}));
+    const authorizeRequestBuild=vi.fn();
     Object.assign(tools,{authorizeRequestBuild});
-    policy.env.TEAM_PI_CODEX_BASE_URL="https://team-pi-proxy.unison.totango.com/api/odie/";
-    policy.env.TEAM_PI_CODEX_HMAC_SECRET="fixture-not-a-credential";
+    const binding={fetch:vi.fn()};
+    Object.assign(policy.env,{CODEX_LB:binding,CODEX_LB_API_KEY:"fixture-not-a-credential"});
     kv.put("policy",{sessionId:build.sessionId,owner:build.owner,requestBuild:build});
-    const fetcher=vi.fn(async()=>new Response("data: fixture\n\n",{headers:{"content-type":"text/event-stream"}}));
-    const original=globalThis.fetch;globalThis.fetch=fetcher;
-    try {
-      const legacy=new Request("https://team-pi-proxy.unison.totango.com/api/odie/codex/responses",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({model:"fixture-model",input:[]})});
-      expect((await policy.forwardRequestBuildEgress(legacy)).status).toBe(200);
-      expect(authorizeRequestBuild).toHaveBeenCalledOnce();expect(fetcher).toHaveBeenCalledOnce();
-      expect(kv.get("build-model-usage")).toEqual({calls:1,spend:build.intent.policy.callChargeMicros});
-    } finally {globalThis.fetch=original;}
+    const legacy=new Request("https://team-pi-proxy.unison.totango.com/api/odie/codex/responses",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({model:"fixture-model",input:[]})});
+    expect((await policy.forwardRequestBuildEgress(legacy)).status).toBe(403);
+    expect(authorizeRequestBuild).not.toHaveBeenCalled();expect(binding.fetch).not.toHaveBeenCalled();
   });
   it("applies build authorization, budget and output bounds on the private CODEX_LB path", async () => {
     const build=await restrictedRecord();const {policy,kv,registry,tools}=createPolicy();
@@ -3279,7 +3232,7 @@ describe("restricted Code Session policy and ordinary API isolation", () => {
     Object.assign(registry,{isCurrentRequestBuild:vi.fn(async()=>true)});
     Object.assign(tools,{authorizeRequestBuild:vi.fn(async()=>({allowed:true,intentHash:build.intentHash,sessionId:build.sessionId,generation:build.generation}))});
     const binding={fetch:vi.fn(async(_url:string,_init:RequestInit)=>new Response("x".repeat(64),{headers:{"content-type":"text/event-stream"}}))};
-    Object.assign(policy.env,{ODIE_PRIVATE_EGRESS:"on",CODEX_LB:binding,CODEX_LB_API_KEY:"codex-lb-key"});
+    Object.assign(policy.env,{CODEX_LB:binding,CODEX_LB_API_KEY:"codex-lb-key"});
     kv.put("policy",{sessionId:build.sessionId,owner:build.owner,requestBuild:build});
     const publicFetch=vi.spyOn(globalThis,"fetch");
     expect((await policy.forwardRequestBuildEgress(restrictedModelRequest())).status).toBe(502);

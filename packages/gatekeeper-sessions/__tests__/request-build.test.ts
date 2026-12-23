@@ -131,8 +131,8 @@ describe("request-build policy", () => {
     }
   });
   it("materializes only SDK, owned loader/settings/toolset and ephemeral session", async () => {
-    const source = requestBuildRunnerSource(await intent(), "https://team-pi-proxy.unison.totango.com/api/odie/codex/responses");
-    expect(source).toContain('baseUrl:"https://team-pi-proxy.unison.totango.com/api/odie/codex"');
+    const source = requestBuildRunnerSource(await intent(), "https://codex.odie.internal/backend-api/codex/responses");
+    expect(source).toContain('baseUrl:"https://codex.odie.internal/backend-api/codex"');
     expect(source).toContain("createAgentSession"); expect(source).toContain("createExtensionRuntime");
     expect(source).toContain("SessionManager.inMemory"); expect(source).toContain("modelsPath:null");
     expect(source).not.toContain("DefaultResourceLoader"); expect(source).not.toContain("spawn(");
@@ -145,7 +145,7 @@ describe("request-build execution in real workerd SQLite", () => {
   let mf: InstanceType<typeof Miniflare>;
   beforeAll(async () => {
     const bundle = await build({entryPoints:[fileURLToPath(new URL("./request-build-fixture.js",import.meta.url))],bundle:true,write:false,format:"esm",target:"es2022",platform:"neutral",plugins:[rpcValidation()],conditions:["workerd","worker","browser"],mainFields:["module","main"],external:["cloudflare:*","node:*"]});
-    mf = new Miniflare(convertV4MiniflareOptions({outboundService:()=>{throw new Error("Restricted fixture must not contact external providers");},name:"request-build-test",modules:true,script:bundle.outputFiles[0].text,compatibilityDate:"2026-02-02",compatibilityFlags:["nodejs_compat"],bindings:{REQUEST_BUILD_POLICY:JSON.stringify(policy),GITHUB_APP_ID:"fixture",GITHUB_APP_PRIVATE_KEY:"fixture-not-a-key",GITHUB_APP_INSTALLATION_ID:"fixture",TEAM_PI_CODEX_HMAC_SECRET:"fixture-not-a-key",TEAM_PI_CODEX_BASE_URL:"https://team-pi-proxy.unison.totango.com/api/odie/"},serviceBindings:{WORKSHOP_TOOLS:{name:"request-build-test",entrypoint:"BuildAuthorityFixture"}},durableObjects:{FIXTURE:{className:"RequestBuildFixture",useSQLite:true},SESSION_REGISTRIES:{className:"CodingSessionRegistry",useSQLite:true},SESSION_POLICIES:{className:"CodingSessionPolicy",useSQLite:true},REQUEST_BUILD_SANDBOX:{className:"RequestBuildFixture",useSQLite:true}}}));
+    mf = new Miniflare(convertV4MiniflareOptions({outboundService:()=>{throw new Error("Restricted fixture must not contact external providers");},name:"request-build-test",modules:true,script:bundle.outputFiles[0].text,compatibilityDate:"2026-02-02",compatibilityFlags:["nodejs_compat"],bindings:{REQUEST_BUILD_POLICY:JSON.stringify(policy),GITHUB_APP_ID:"fixture",GITHUB_APP_PRIVATE_KEY:"fixture-not-a-key",GITHUB_APP_INSTALLATION_ID:"fixture",CODEX_LB_API_KEY:"fixture-not-a-key"},serviceBindings:{CODEX_LB:()=>{throw new Error("Restricted fixture must not contact codex-lb");},WORKSHOP_TOOLS:{name:"request-build-test",entrypoint:"BuildAuthorityFixture"}},durableObjects:{FIXTURE:{className:"RequestBuildFixture",useSQLite:true},SESSION_REGISTRIES:{className:"CodingSessionRegistry",useSQLite:true},SESSION_POLICIES:{className:"CodingSessionPolicy",useSQLite:true},REQUEST_BUILD_SANDBOX:{className:"RequestBuildFixture",useSQLite:true}}}));
     await mf.ready;
   },30000);
   afterAll(async()=>{await mf?.dispose();});

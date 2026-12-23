@@ -25,7 +25,7 @@ function fakeStorage(): DurableObjectStorage {
 }
 
 function env(overrides: Record<string, string> = {}): Env {
-  return overrides as unknown as Env;
+  return { JARVIS_MCP: { fetch: async () => new Response(null, { status: 503 }) }, ...overrides } as unknown as Env;
 }
 
 describe("JarvisConnectionAccount", () => {

@@ -28,6 +28,13 @@
   //   JARVIS_MCP_TOKEN
   //     Required bearer token secret for that endpoint.
   //
+  //   JARVIS_MCP (vpc_services binding)
+  //     Required Workers VPC binding to the JARVIS MCP service. The JARVIS host is tailnet-only, so
+  //     there is no public HTTPS fallback: without this binding JARVIS reports itself unconfigured.
+  //     This dev config declares no binding, so local dev runs without JARVIS. To exercise it locally,
+  //     add the production `vpc_services` entry with `"remote": true` (needs Cloudflare auth to the
+  //     odie-os account); see wrangler.odie-os-production.jsonc.
+  //
   //   JARVIS_TRUST_ANNOTATIONS
   //     Set exactly to "true" to trust JARVIS MCP tool annotations for auto-approval. Defaults to BYO.
   //

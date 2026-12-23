@@ -1,15 +1,7 @@
-// Private egress for managed Codex (AI-6073): instead of the HMAC-signed public Team PI relay,
-// Workers reach codex-lb through a Workers VPC binding (`CODEX_LB`) over a Cloudflare Tunnel.
+// Private egress for managed Codex (AI-6073): Workers reach codex-lb through a Workers VPC
+// binding (`CODEX_LB`) over a Cloudflare Tunnel.
 // A VPC Service pins host and port, so the URL host below only fills the Host header; it never
 // resolves through DNS. The in-cluster allowlist proxy admits exactly the one path below.
-
-/** Worker var value that routes managed Codex/JARVIS traffic over Workers VPC bindings. */
-export const PRIVATE_EGRESS_ON = "on";
-
-/** True when a Worker's `ODIE_PRIVATE_EGRESS` var selects the private Workers VPC path. */
-export function privateEgressEnabled(env: { ODIE_PRIVATE_EGRESS?: string }): boolean {
-  return env.ODIE_PRIVATE_EGRESS === PRIVATE_EGRESS_ON;
-}
 
 /** Virtual host for managed Codex; sandboxes address it and their outbound handler intercepts it. */
 export const PRIVATE_CODEX_HOST = "codex.odie.internal";
@@ -22,7 +14,7 @@ export const PRIVATE_CODEX_BASE_URL = `http://${PRIVATE_CODEX_HOST}/backend-api`
 
 /**
  * Codex base URL configured inside sandboxes. Their outbound handler intercepts this HTTPS virtual
- * host and the Worker forwards the request over whichever egress `ODIE_PRIVATE_EGRESS` selects.
+ * host and the Worker forwards the request to codex-lb over the `CODEX_LB` binding.
  */
 export const PRIVATE_CODEX_SANDBOX_BASE_URL = `https://${PRIVATE_CODEX_HOST}/backend-api`;
 

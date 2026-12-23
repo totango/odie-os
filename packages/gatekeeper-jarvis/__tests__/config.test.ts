@@ -21,8 +21,8 @@ import {
   upgradeDefaultJarvisToolPolicy,
 } from "../src/policy.js";
 
-function env(overrides: Record<string, string> = {}): Env {
-  return overrides as unknown as Env;
+function env(overrides: Record<string, unknown> = {}): Env {
+  return { JARVIS_MCP: { fetch: async () => new Response(null, { status: 503 }) }, ...overrides } as unknown as Env;
 }
 
 describe("readJarvisConfig", () => {
@@ -46,7 +46,7 @@ describe("readJarvisConfig", () => {
   });
 });
 
-describe("ODIE_PRIVATE_EGRESS", () => {
+describe("JARVIS_MCP binding", () => {
   const endpoint = "https://jarvis.example.com/api/jarvis/mcp";
   const account: ConnectionAccount = {
     async getConnection() { return { authorization: "jarvis-token", sessionId: null, generation: 0 }; },
@@ -63,11 +63,11 @@ describe("ODIE_PRIVATE_EGRESS", () => {
     } });
   });
   const privateEnv = (overrides: Record<string, unknown> = {}) => ({
-    JARVIS_MCP_URL: endpoint, JARVIS_MCP_TOKEN: "jarvis-token", ODIE_PRIVATE_EGRESS: "on",
+    JARVIS_MCP_URL: endpoint, JARVIS_MCP_TOKEN: "jarvis-token",
     JARVIS_MCP: { fetch: mcpServer }, ...overrides,
   }) as unknown as Env;
 
-  it("keeps the HTTPS endpoint identity but needs the binding when on", () => {
+  it("keeps the HTTPS endpoint identity but needs the binding", () => {
     expect(readJarvisConfig(privateEnv())?.endpoint).toBe(endpoint);
     expect(readJarvisConfig(privateEnv({ JARVIS_MCP: undefined }))).toBeNull();
     expect(hasJarvisConfiguration(privateEnv({ JARVIS_MCP: undefined }))).toBe(false);
@@ -99,13 +99,6 @@ describe("ODIE_PRIVATE_EGRESS", () => {
       "https://feedback.example.com/api/jarvis/product-feedback/mcp", async () => undefined))
       .rejects.toBeInstanceOf(McpCallNotDispatchedError);
     expect(mcpServer).not.toHaveBeenCalled();
-  });
-
-  it("leaves the public HTTPS path untouched when off", () => {
-    const off = privateEnv({ ODIE_PRIVATE_EGRESS: "off" });
-    expect(jarvisConnectionEnv(off)).toBe(off);
-    expect(readJarvisConfig(privateEnv({ ODIE_PRIVATE_EGRESS: "off", JARVIS_MCP: undefined }))?.endpoint)
-      .toBe(endpoint);
   });
 });
 

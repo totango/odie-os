@@ -6,10 +6,8 @@ import { PRIVATE_CODEX_SANDBOX_BASE_URL } from "@gadgets/workshop-shared/private
 export const REQUEST_BUILD_RUNTIME_VERSION = "0.85.1";
 /** Only these public package mirrors can be selected by private deployment policy. */
 export const REQUEST_BUILD_DEPENDENCY_HOSTS = ["registry.npmjs.org", "pypi.org", "files.pythonhosted.org", "proxy.golang.org", "sum.golang.org"];
-/** Fixed sandbox model URL used while `ODIE_PRIVATE_EGRESS` is on; arbitrary model endpoints are not policy inputs. */
+/** Fixed sandbox model URL; arbitrary model endpoints are not policy inputs. */
 export const REQUEST_BUILD_MODEL_URL = `${PRIVATE_CODEX_SANDBOX_BASE_URL}/codex/responses`;
-/** The only Team PI relay a build may use while `ODIE_PRIVATE_EGRESS` is off. */
-export const REQUEST_BUILD_RELAY_URL = "https://team-pi-proxy.unison.totango.com/api/odie/codex/responses";
 
 const numericLimits = {
   wallTimeMs: 3_600_000, modelCalls: 1000, spendMicros: 1_000_000_000, callChargeMicros: 1_000_000_000,

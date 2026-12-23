@@ -33,7 +33,7 @@ Before implementation, anchor on this constraint: **do not treat the existing pr
   - The current `ProductFeedbackStatus` has only `id`, `kind`, `title`, `state`, optional `prUrl`, optional `message`, and timestamps—no public vote count, details thread, duplicate links, related IDs, Slack permalink, Code Session ID, or automation run URL (`packages/workshop-shared/src/product-feedback.ts:63-80`).
 
 - **Existing product-feedback automation does not use an existing user Code Session**
-  - It creates/uses a dedicated `ProductFeedbackSandbox` with internet disabled and only `github.com` / `team-pi-proxy.unison.totango.com` allowed (`packages/gatekeeper-sessions/src/sessions.ts:373-377`).
+  - It creates/uses a dedicated `ProductFeedbackSandbox` with internet disabled and only `github.com` / `codex.odie.internal` (managed Codex over the `CODEX_LB` binding) allowed (`packages/gatekeeper-sessions/src/sessions.ts:373-377`).
   - It hard-codes the target repository to `odie-os` and branch prefix `feedback/` (`packages/gatekeeper-sessions/src/product-feedback.ts:5-8`).
   - It clones `totango/odie-os`, writes sanitized evidence/prompt files, runs `opencode run --pure --auto --model openai/gpt-6-astra`, validates the diff, publishes a branch, and creates a draft PR (`packages/gatekeeper-sessions/src/sessions.ts:2690-2801`).
   - **Inference:** This path is a safe PR-bot precedent, but it does not satisfy “Auto-Build uses existing Code Session” without a new integration seam.

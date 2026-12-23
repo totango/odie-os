@@ -2,7 +2,6 @@ import { SUGGESTED_MODELS, type AiChatAuthorInfo, type AiModelConfig }
   from "@gadgets/workshop-shared/api";
 import type { Api, Model } from "@earendil-works/pi-ai";
 import { OPENAI_CODEX_MODELS } from "@earendil-works/pi-ai/providers/openai-codex.models";
-import { privateEgressEnabled } from "@gadgets/workshop-shared/private-egress";
 import { matchesAuthEmailDomain } from "./auth/config";
 
 /** Prefix for deployment-provided Team PI Codex model profile IDs. */
@@ -17,13 +16,9 @@ export type TeamPiCodexModelRecord = {
   config: AiModelConfig;
 };
 
-/**
- * Return true when the deployment configured Team PI Codex routing: the private codex-lb binding
- * and key when `ODIE_PRIVATE_EGRESS` is on, otherwise the signed public relay.
- */
+/** Return true when the deployment configured Team PI Codex routing: the codex-lb binding and key. */
 export function hasTeamPiCodexConfig(env: Cloudflare.Env): boolean {
-  if (privateEgressEnabled(env)) return !!env.CODEX_LB && !!env.CODEX_LB_API_KEY;
-  return !!env.TEAM_PI_CODEX_BASE_URL && !!env.TEAM_PI_CODEX_HMAC_SECRET;
+  return !!env.CODEX_LB && !!env.CODEX_LB_API_KEY;
 }
 
 /** Convert a built-in Team PI Codex profile ID into the raw provider model ID. */
