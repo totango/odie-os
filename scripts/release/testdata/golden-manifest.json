@@ -979,16 +979,6 @@
           "name": "GITHUB_APP_PRIVATE_KEY",
           "text": "$SECRET(GITHUB_APP_PRIVATE_KEY)",
           "type": "secret_text"
-        },
-        {
-          "name": "TEAM_PI_CODEX_BASE_URL",
-          "text": "$SECRET(TEAM_PI_CODEX_BASE_URL)",
-          "type": "secret_text"
-        },
-        {
-          "name": "TEAM_PI_CODEX_HMAC_SECRET",
-          "text": "$SECRET(TEAM_PI_CODEX_HMAC_SECRET)",
-          "type": "secret_text"
         }
       ],
       "compatibilityDate": "2026-02-02",
@@ -1050,16 +1040,6 @@
           "kind": "secret",
           "label": "Totango GitHub App PKCS#8 private key",
           "name": "GITHUB_APP_PRIVATE_KEY"
-        },
-        {
-          "kind": "secret",
-          "label": "Team PI Codex relay URL",
-          "name": "TEAM_PI_CODEX_BASE_URL"
-        },
-        {
-          "kind": "secret",
-          "label": "Team PI Codex HMAC secret",
-          "name": "TEAM_PI_CODEX_HMAC_SECRET"
         }
       ],
       "installable": false,

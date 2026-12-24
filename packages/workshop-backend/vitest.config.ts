@@ -44,13 +44,13 @@ export default defineConfig({
         compatibilityFlags: ['experimental', 'nodejs_compat', 'allow_irrevocable_stub_storage'],
         bindings: {
           ADMINS: ['authority_admin_one', 'authority_admin_two', 'authority_admin_three', 'authority_admin_four'],
-          TEAM_PI_CODEX_BASE_URL: 'https://team-pi.example/proxy',
-          TEAM_PI_CODEX_HMAC_SECRET: 'team-pi-secret',
+          CODEX_LB_API_KEY: 'codex-lb-key',
           TEAM_PI_CODEX_MODELS:
             'gpt-6-astra,gpt-5.6-sol,gpt-5.6-terra,gpt-5.6-luna,gpt-5.5,gpt-5.4,gpt-5.4-mini',
           TEAM_PI_CODEX_ONLY: 'true',
         },
         serviceBindings: {
+          CODEX_LB: {name: kCurrentWorker, entrypoint: 'CodexLbFixture'},
           TEST_CONTEXT_FENCE_VENDOR: {name: kCurrentWorker, entrypoint: 'ContextFenceVendor', props: {sharingDomain: 'evidence-domain'}},
           TEST_JARVIS_FENCE_VENDOR: {name: kCurrentWorker, entrypoint: 'JarvisFenceVendor'},
           TEST_CONTEXT_AUTHORIZATION: {name: kCurrentWorker, entrypoint: 'AdminAuthorizationEntrypoint', props: {claim: providerFixtureClaim}},

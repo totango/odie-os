@@ -20,8 +20,13 @@ stale account-continuity state; see Verification.
 The production request path is:
 
 ```text
-Odie -> Team PI relay -> Jarvis bridge -> codex-lb
+Odie Worker -> CODEX_LB Workers VPC binding -> Cloudflare Tunnel -> codex-lb
 ```
+
+The earlier `Odie -> Team PI relay (team-pi-proxy) -> Jarvis bridge -> codex-lb` path and its
+HMAC-signed `x-team-pi-odie-*` protocol were retired under AI-6073; team-pi-proxy is no longer
+deployed. The `team-pi-codex/` model ID prefix and the `TEAM_PI_CODEX_MODELS` list keep their
+names because persisted selections use them.
 
 ## Production State
 
@@ -30,7 +35,7 @@ Odie -> Team PI relay -> Jarvis bridge -> codex-lb
 - Current backend version: `9535ec1a-1ce5-423d-9908-598264fd4c50`
 - Current public router version: `1d585db9-1bfc-491e-8ae8-5c2b37e3c4cc`
 - Public URL: `https://odie-os.odie-os.workers.dev/`
-- Team PI relay: `https://team-pi-proxy.unison.totango.com/api/odie`
+- Managed Codex egress: Workers VPC binding `CODEX_LB` (virtual host `codex.odie.internal`)
 - Managed model: `gpt-5.6-sol`
 - Cloudflare account: `286469790a4362a2e194b32045c5eca7`
 - Upstream Odie release: `dev-tjd58j` / `0b25cd3c`
@@ -57,40 +62,27 @@ execution, or stale user-configured model markers.
 
 ## Request Security
 
-Odie signs each relay request with HMAC-SHA256. The canonical input binds:
+Each managed Codex request goes to codex-lb over the private `CODEX_LB` Workers VPC binding with
+the `CODEX_LB_API_KEY` bearer. The Worker sends exactly `POST /backend-api/codex/responses` with a
+fixed header set (content type, accept, OpenAI beta, originator, bearer) and nothing
+caller-controlled: provider credentials, cookies, `session-id`, and `x-client-request-id` are never
+forwarded, and redirects are refused. A caller-supplied fetch override cannot replace the binding.
+The synthetic Codex credential only satisfies the local pi-ai API shape and is not accepted as
+upstream authority.
 
-1. Key ID
-2. Audience
-3. HTTP method
-4. Logical relay route
-5. Timestamp
-6. Verified user email
-7. Stable chat session ID
-8. Per-model-invocation request ID
-9. SHA-256 of the exact forwarded body
-
-The logical route is intentionally fixed as `/api/odie/codex/responses`; it is part of the shared
-Odie/Team PI protocol rather than derived from a configurable URL.
-
-Team PI verifies the signature and durably claims the request ID in PostgreSQL before forwarding.
-Odie preserves the stable `session-id` for model affinity but replaces pi-ai's duplicated
-`x-client-request-id` with one UUID per stream invocation. Internal HTTP retries reuse that UUID;
-the next model invocation receives a new UUID.
-
-Odie strips provider credentials before forwarding. The synthetic Codex credential only satisfies
-the local pi-ai API shape and is not accepted as upstream authority.
+Coding-session sandboxes address the virtual host `https://codex.odie.internal/backend-api`; their
+outbound handler intercepts it and the sessions Worker forwards over the same binding. The legacy
+`team-pi-proxy.unison.totango.com` host is no longer allowlisted or intercepted.
 
 ## Body Encoding
 
-pi-ai `0.83.0` zstd-compresses Codex SSE request bodies. Team PI uses `express.raw()`, which rejects
-zstd request content encoding. Odie therefore:
+pi-ai `0.83.0` zstd-compresses Codex SSE request bodies. Odie therefore:
 
 - accepts `zstd` or `identity` only;
 - rejects non-POST requests;
 - caps compressed input at 4 MiB;
 - caps decoded input at 8 MiB through zlib `maxOutputLength`;
-- hashes and signs the decoded bytes;
-- forwards those exact bytes with `Content-Encoding: identity`;
+- forwards the decoded bytes uncompressed;
 - removes stale `Content-Length` and provider authorization headers.
 
 The `node:zlib` zstd decode path in the Cloudflare Workers production runtime was verified during
@@ -101,9 +93,9 @@ earlier live model requests; this does not establish the current health of the c
 Required backend environment values:
 
 ```text
-TEAM_PI_CODEX_BASE_URL=https://team-pi-proxy.unison.totango.com/api/odie
+CODEX_LB=<vpc_services binding>
+CODEX_LB_API_KEY=<secret>
 TEAM_PI_CODEX_MODELS=gpt-6-astra,gpt-5.6-sol,gpt-5.6-terra,gpt-5.6-luna,gpt-5.5,gpt-5.4,gpt-5.4-mini
-TEAM_PI_CODEX_HMAC_SECRET=<secret>
 TEAM_PI_CODEX_ONLY=true
 CF_AI_GATEWAY_API_TOKEN=<secret>
 ```
@@ -128,8 +120,8 @@ actual model, not just HTTP success, because a gateway key can override the requ
 Secret locations:
 
 - Odie/Jarvis: Kubernetes secret `odie-codex-bridge` in `leviosa-prod-use1/odi-control-plane`
-- Team PI: Kubernetes secret `odie-codex-relay` in `leviosa-prod-eu/team-pi-proxy`
-- Local deployment copy: macOS Keychain service `team-pi-odie-codex-hmac`, account `odie-os`
+- Odie Workers: `CODEX_LB_API_KEY` Worker secret on `odie-os-backend` and `odie-os-gk-sessions`,
+  synchronized from the `CODEX_LB_API_KEY` GitHub secret by the production workflow
 
 Do not put secret values, Codex API keys, prompts, authorization headers, request bodies, or
 codex-lb dashboard bootstrap tokens in logs or documentation.
@@ -153,6 +145,11 @@ JARVIS is auto-provisioned as an ambient singleton and exposes a fixed local all
 repository, incident, integration-health, and status tools are reads. Support-question and customer
 investigation tools always require manual approval; upstream MCP annotations cannot weaken that
 policy. The deployment bearer is stored only as the `JARVIS_MCP_TOKEN` Worker secret.
+
+The JARVIS host is tailnet-only, so every MCP request travels over the required `JARVIS_MCP`
+Workers VPC binding (plain HTTP to the same host and path). There is no public HTTPS fallback:
+without the binding JARVIS reports itself unconfigured. `JARVIS_MCP_URL` remains the endpoint's
+identity for resource URLs, approval scopes, and policy keys.
 
 Five tools reach live production rather than recorded knowledge: `jarvis_list_prod_tools`,
 `jarvis_describe_prod_tool`, `jarvis_call_prod_tool`, `jarvis_describe_wren_tool`, and
@@ -220,7 +217,8 @@ chats in every workspace get the current one.
 
 ## Source Locations
 
-- `packages/workshop-backend/src/ai-models.ts`: zstd normalization, HMAC, request IDs, and model transport
+- `packages/workshop-backend/src/ai-models.ts`: zstd normalization and the CODEX_LB model transport
+- `packages/workshop-shared/src/private-egress.ts`: virtual host, fixed path, and header set for codex-lb
 - `packages/workshop-backend/__tests__/ai-models.test.ts`: transport and routing regression tests
 - `packages/workshop-backend/src/team-pi-codex-models.ts`: managed model definitions and eligibility
 - `packages/workshop-backend/src/user.ts`: model visibility and stale-state filtering
@@ -230,13 +228,8 @@ chats in every workspace get the current one.
 - `packages/workshop-shared/src/api.ts`: model context and output-limit configuration
 - `packages/gatekeeper-jarvis/`: fixed-policy JARVIS MCP gatekeeper
 - `packages/workshop-frontend/src/routes/getting-started.tsx`: live deployment readiness guide
-- Team PI `src/platform/odie-codex-proxy.ts`: HMAC verification, replay claim, and forwarding contract
-- Jarvis `dashboard/server/internal/api/team_pi_codex_bridge.go`: streaming bridge
 - Jarvis `helm/codex-lb/values-prod.yaml`: codex-lb production values
 - Jarvis `helm/codex-lb/README.md`: backup, migration, and rollback procedure
-
-The Team PI working copy used during rollout was
-`/var/folders/5q/r1rw9tjx4pl2phchr2rhc_lm0000gp/T/opencode/team-pi-odie`.
 
 ## Verification
 
@@ -263,7 +256,7 @@ The full backend `pnpm test` command passed 25 unit suites and 286 tests after t
 `@gadgets/typed-storage` package was built. The environment-dependent integration suite was skipped
 (one suite, four tests).
 
-Production verification completed:
+Production verification completed (2026-08-06, on the since-retired Team PI relay path):
 
 - Unauthenticated public request returned HTTP 302 to Cloudflare Access.
 - Direct backend hostname returned HTTP 404.
@@ -381,23 +374,14 @@ The file was mode `0600` and approximately 18 MiB at verification time.
 Odie forwarded pi-ai's compressed request directly. Confirm the deployed `ai-models.ts` decodes
 zstd, forwards identity encoding, and hashes the decoded body.
 
-### `Request already processed`
+### `Team PI Codex stream stopped responding`
 
-The same `x-client-request-id` reached Team PI twice. Confirm Odie generates the ID once inside
-`makeTeamPiCodexFetch()`, not from the stable `session-id`. A retry may intentionally reuse the ID;
-a new model invocation must not.
-
-### `Upstream stream idle timeout`
-
-The signed Odie request passed Team PI authentication but no SSE data arrived before the relay idle
-deadline. Run a fresh signed relay smoke with a new request ID, then inspect Team PI, Jarvis, and
-codex-lb health. Odie applies the same two-minute no-byte bound to the response body and displays a
-retryable transient error when it fires. Do not retry with a previously claimed request ID when
-isolating the failure.
+No SSE data arrived from codex-lb within the two-minute no-byte bound. Odie displays a retryable
+transient error. Inspect the Cloudflare Tunnel connector and codex-lb health.
 
 ### Managed model is missing
 
-Check `TEAM_PI_CODEX_BASE_URL`, `TEAM_PI_CODEX_HMAC_SECRET`, and `TEAM_PI_CODEX_MODELS`. Also verify
+Check the `CODEX_LB` binding, the `CODEX_LB_API_KEY` secret, and `TEAM_PI_CODEX_MODELS`. Also verify
 the user is a verified `@totango.com` identity and password login is disabled.
 
 ### Browser reports Durable Object reset

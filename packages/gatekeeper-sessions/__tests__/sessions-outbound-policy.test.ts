@@ -25,7 +25,6 @@ describe("coding session sandbox outbound policy", () => {
     expect(sandbox.interceptHttps).toBe(true);
     expect(CodingSessionSandbox.outboundByHost).toMatchObject({
       "codex.odie.internal": expect.any(Function),
-      "team-pi-proxy.unison.totango.com": expect.any(Function),
       "workshop-mcp.internal": expect.any(Function),
       "registry.npmjs.org": expect.any(Function),
       "pypi.org": expect.any(Function),
@@ -38,7 +37,7 @@ describe("coding session sandbox outbound policy", () => {
   it("restricts autonomous feedback execution to GitHub and the model relay", () => {
     const sandbox = new (ProductFeedbackSandbox as any)();
     expect(sandbox.enableInternet).toBe(false);
-    expect(sandbox.allowedHosts).toEqual(["github.com", "codex.odie.internal", "team-pi-proxy.unison.totango.com"]);
+    expect(sandbox.allowedHosts).toEqual(["github.com", "codex.odie.internal"]);
   });
 });
 
@@ -47,7 +46,7 @@ it("isolates request-build outbound handlers from ordinary and feedback classes"
   expect(sandbox.enableInternet).toBe(false);
   expect(sandbox.allowedHosts).not.toContain("workshop-mcp.internal");
   expect(sandbox.allowedHosts).toContain("codex.odie.internal");
-  expect(sandbox.allowedHosts).toContain("team-pi-proxy.unison.totango.com");
+  expect(sandbox.allowedHosts).not.toContain("team-pi-proxy.unison.totango.com");
   expect(RequestBuildSandbox.outboundByHost).toEqual({"*": expect.any(Function)});
   expect(CodingSessionSandbox.outboundByHost).not.toHaveProperty("*");
 });

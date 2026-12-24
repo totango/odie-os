@@ -3,7 +3,6 @@ import type { ClassifiedTool, ServerTrust } from "@gadgets/mcp-shared/tools";
 import { sameEndpoint } from "@gadgets/mcp-shared/scope";
 import type { ConnectionEnv } from "@gadgets/mcp-shared/connection";
 import { McpCallNotDispatchedError } from "@gadgets/mcp-shared/client";
-import { privateEgressEnabled } from "@gadgets/workshop-shared/private-egress";
 import { JARVIS_ALLOWED_TOOLS, type JarvisAllowedTool } from "./policy-types.js";
 export { JARVIS_ALLOWED_TOOLS, type JarvisAllowedTool } from "./policy-types.js";
 
@@ -61,19 +60,18 @@ export function readJarvisConfig(env: Env): JarvisConfig | null {
 
   if (url.protocol !== "https:") return null;
   if (url.username || url.password) return null;
-  if (privateEgressEnabled(env) && !env.JARVIS_MCP) return null;
+  if (!env.JARVIS_MCP) return null;
   url.hash = "";
   return { endpoint: url.toString() };
 }
 
 /**
- * The environment JARVIS MCP requests use. With `ODIE_PRIVATE_EGRESS=on` every request goes over
- * the `JARVIS_MCP` Workers VPC binding as plain HTTP to the same host and path, so the configured
- * HTTPS URL stays the endpoint's identity (resource URLs, approval scopes, policy keys) whichever
- * path carries it, and flipping the flag needs no reconnect.
+ * The environment JARVIS MCP requests use. Every request goes over the `JARVIS_MCP` Workers VPC
+ * binding as plain HTTP to the same host and path; the JARVIS host is tailnet-only, so there is no
+ * public HTTPS path. The configured HTTPS URL stays the endpoint's identity (resource URLs,
+ * approval scopes, policy keys).
  */
 export function jarvisConnectionEnv<E extends Env>(env: E): E & ConnectionEnv {
-  if (!privateEgressEnabled(env)) return env;
   const binding = env.JARVIS_MCP;
   // Nothing was sent, so an approved action must stay retryable rather than outcome-unknown.
   if (!binding) throw new McpCallNotDispatchedError("JARVIS_MCP is not configured.");

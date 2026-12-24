@@ -227,8 +227,6 @@ test("worker entries carry the deploy contract", () => {
     "GITHUB_APP_ID",
     "GITHUB_APP_INSTALLATION_ID",
     "GITHUB_APP_PRIVATE_KEY",
-    "TEAM_PI_CODEX_BASE_URL",
-    "TEAM_PI_CODEX_HMAC_SECRET",
   ]);
   const sessionDurableObjects = sessions.bindings.filter(
       (binding) => binding.type === "durable_object_namespace");

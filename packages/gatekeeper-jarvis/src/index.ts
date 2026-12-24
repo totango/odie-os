@@ -19,7 +19,6 @@ import { withClient } from "@gadgets/mcp-shared/connection";
 import type { ServerTrust } from "@gadgets/mcp-shared/tools";
 import type { ProductFeedbackNotificationRequest, ProductFeedbackNotifier } from "@gadgets/workshop-shared/product-feedback";
 import { hostOf } from "@gadgets/mcp-shared/util";
-import { privateEgressEnabled } from "@gadgets/workshop-shared/private-egress";
 import APP_HTML from "./generated/app.txt";
 import {
   JarvisPolicy,
@@ -272,8 +271,8 @@ export class JarvisAccount
   }> {
     const config = readJarvisConfig(this.env);
     if (!config) {
-      throw new Error(privateEgressEnabled(this.env) && !this.env.JARVIS_MCP
-        ? "ODIE_PRIVATE_EGRESS is on but the JARVIS_MCP binding is missing."
+      throw new Error(!this.env.JARVIS_MCP
+        ? "This deployment has no JARVIS_MCP binding configured."
         : "This deployment has no valid HTTPS JARVIS_MCP_URL configured.");
     }
     if (!jarvisTokenFor(this.env, config.endpoint)) {
@@ -575,7 +574,7 @@ export class GatekeeperVendor extends WorkerEntrypoint<Env> implements Gatekeepe
       logo: JARVIS_ICON,
       color: "#4f46e5",
       tagline: config ? `Ask JARVIS through ${hostOf(config.endpoint)}`
-        : privateEgressEnabled(this.env) && !this.env.JARVIS_MCP ? "JARVIS_MCP binding missing"
+        : !this.env.JARVIS_MCP ? "JARVIS_MCP binding missing"
         : "No JARVIS MCP endpoint configured",
       description:
         "JARVIS gives agents deployment-approved access to knowledge, support, incident, and " +
@@ -590,7 +589,7 @@ export class GatekeeperVendor extends WorkerEntrypoint<Env> implements Gatekeepe
   async createAccount(): Promise<Fetcher<GatekeeperUser>> {
     if (!hasJarvisConfiguration(this.env)) {
       throw new Error(
-        "JARVIS is not configured. Set HTTPS JARVIS_MCP_URL and JARVIS_MCP_TOKEN before " +
+        "JARVIS is not configured. Set HTTPS JARVIS_MCP_URL, JARVIS_MCP_TOKEN and the JARVIS_MCP binding before " +
         "auto-provisioning accounts.");
     }
     return (this.ctx as ExportContext<{}>).exports.JarvisAccount({

@@ -16,7 +16,7 @@ import { GOOGLE_MODELS } from "@earendil-works/pi-ai/providers/google.models";
 import { OPENAI_CODEX_MODELS } from "@earendil-works/pi-ai/providers/openai-codex.models";
 import { OPENAI_MODELS } from "@earendil-works/pi-ai/providers/openai.models";
 import { ApprovalQueue, Gatekeeper, ResourceDescription, stripTrailingSlashes } from '@gadgets/workshop-shared/gatekeeper';
-import { PRIVATE_CODEX_BASE_URL, PRIVATE_CODEX_RESPONSES_URL, privateCodexHeaders, privateEgressEnabled }
+import { PRIVATE_CODEX_BASE_URL, PRIVATE_CODEX_RESPONSES_URL, privateCodexHeaders }
   from "@gadgets/workshop-shared/private-egress";
 import { LanguageModelBinding } from "./ai-model-binding";
 import AI_MODEL_BINDING_TYPES from "./ai-model-binding.txt";
@@ -139,8 +139,6 @@ const API_STREAMS: Record<string, StreamFunction<Api, SimpleStreamOptions>> = {
 
 const ZERO_COST: ModelCost = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 };
 
-const TEAM_PI_CODEX_AUDIENCE = "team-pi-codex";
-const TEAM_PI_CODEX_KEY_ID = "odie-v1";
 const TEAM_PI_CODEX_MAX_ENCODED_BODY_BYTES = 4 * 1024 * 1024;
 const TEAM_PI_CODEX_MAX_DECODED_BODY_BYTES = 8 * 1024 * 1024;
 const TEAM_PI_CODEX_STREAM_IDLE_TIMEOUT_MS = 120_000;
@@ -305,31 +303,10 @@ type HandleArgs = {
   // gateway over env.WORKERS_AI.fetch() instead of the global fetch (see bindingFetch).
   // A per-call options.fetch still wins, which tests rely on to capture requests.
   fetch?: FetchFunction;
-  // Transport factory for routes that need to wrap the per-call fetch override (Team PI Codex signs
-  // the normalized request, then sends it to either the caller's fetch override or global fetch).
-  fetchFactory?: (downstream?: FetchFunction) => FetchFunction;
+  // Per-request transport that a per-call fetch override cannot replace (Team PI Codex carries a
+  // bearer key that must only ever travel over the CODEX_LB binding).
+  fetchFactory?: () => FetchFunction;
 };
-
-function bytesToHex(bytes: Uint8Array): string {
-  return [...bytes].map(byte => byte.toString(16).padStart(2, "0")).join("");
-}
-
-function bytesToBase64Url(bytes: Uint8Array): string {
-  let binary = "";
-  for (const byte of bytes) binary += String.fromCharCode(byte);
-  return btoa(binary).replaceAll("+", "-").replaceAll("/", "_").replace(/=+$/, "");
-}
-
-async function sha256Hex(bytes: Uint8Array): Promise<string> {
-  return bytesToHex(new Uint8Array(await crypto.subtle.digest("SHA-256", bytes)));
-}
-
-async function hmacSha256Base64Url(secret: string, message: string): Promise<string> {
-  const key = await crypto.subtle.importKey(
-      "raw", new TextEncoder().encode(secret), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
-  const signature = await crypto.subtle.sign("HMAC", key, new TextEncoder().encode(message));
-  return bytesToBase64Url(new Uint8Array(signature));
-}
 
 async function readBoundedBody(
   request: Request,
@@ -377,19 +354,13 @@ async function readBoundedBody(
   return body;
 }
 
-/**
- * Where Team PI Codex requests go: the HMAC-signed public relay (`TEAM_PI_CODEX_BASE_URL`), or
- * codex-lb directly over the private `CODEX_LB` Workers VPC binding with a bearer key.
- */
-export type TeamPiCodexTransport =
-  | { kind: "relay"; hmacSecret: string }
-  | { kind: "private"; apiKey: string; binding: Fetcher };
+/** Team PI Codex requests go to codex-lb over the private `CODEX_LB` Workers VPC binding. */
+export type TeamPiCodexTransport = { apiKey: string; binding: Fetcher };
 
 /** Build the package-internal transport used for Team PI Codex requests. */
 export function makeTeamPiCodexFetch(
   initiator: AiChatAuthorInfo,
   transport: TeamPiCodexTransport,
-  downstream?: FetchFunction,
   timeouts: { streamIdleMs?: number; requestBudgetMs?: number } = {},
   env: Pick<Cloudflare.Env, "AUTH_EMAIL_DOMAIN_ALIASES"> = {},
 ): FetchFunction {
@@ -397,12 +368,6 @@ export function makeTeamPiCodexFetch(
   if (!isTeamPiCodexUserId(user, env)) {
     throw new Error("Team PI Codex models require a @totango.com user email initiator.");
   }
-  // The private bearer key must only ever travel over the CODEX_LB binding, so a caller's fetch
-  // override cannot replace it there.
-  const innerFetch: FetchFunction = transport.kind === "private"
-      ? (input, init) => transport.binding.fetch(input, init)
-      : downstream ?? globalThis.fetch;
-  const clientRequestId = crypto.randomUUID();
   return (async (input: RequestInfo | URL, init?: RequestInit) => {
     const request = new Request(input, init);
     request.signal.throwIfAborted();
@@ -474,59 +439,22 @@ export function makeTeamPiCodexFetch(
       if (bodyBytes.byteLength > TEAM_PI_CODEX_MAX_DECODED_BODY_BYTES) {
         throw new Error("Team PI Codex request body exceeds the 8 MiB decoded limit.");
       }
-      if (transport.kind === "private") {
-        // The binding reaches every path codex-lb serves; send only the one Odie needs.
-        if (request.url !== PRIVATE_CODEX_RESPONSES_URL) {
-          throw new Error("Team PI Codex private egress only allows POST /backend-api/codex/responses.");
-        }
-        const response = await innerFetch(new Request(request.url, {
-          method: "POST",
-          headers: privateCodexHeaders(transport.apiKey),
-          body: bodyBytes,
-          redirect: "manual",
-          signal: networkController.signal,
-        }));
-        if (response.status >= 300 && response.status < 400) {
-          await response.body?.cancel();
-          throw new Error("Team PI Codex private egress does not follow redirects.");
-        }
-        return await streamTeamPiCodexResponse(response);
+      // The binding reaches every path codex-lb serves; send only the one Odie needs.
+      if (request.url !== PRIVATE_CODEX_RESPONSES_URL) {
+        throw new Error("Team PI Codex private egress only allows POST /backend-api/codex/responses.");
       }
-      const timestamp = Date.now().toString();
-      const bodySha256 = await sha256Hex(bodyBytes);
-      networkController.signal.throwIfAborted();
-      const sessionId = request.headers.get("session-id") ?? "";
-      const canonical = [
-        TEAM_PI_CODEX_KEY_ID,
-        TEAM_PI_CODEX_AUDIENCE,
-        "POST",
-        "/api/odie/codex/responses",
-        timestamp,
-        user,
-        sessionId,
-        clientRequestId,
-        bodySha256,
-      ].join("\n");
-      const headers = new Headers();
-      for (const name of ["Content-Type", "Accept", "OpenAI-Beta", "Originator", "session-id"]) {
-        const value = request.headers.get(name);
-        if (value !== null) headers.set(name, value);
-      }
-      headers.set("Content-Encoding", "identity");
-      headers.set("x-client-request-id", clientRequestId);
-      headers.set("x-team-pi-odie-key-id", TEAM_PI_CODEX_KEY_ID);
-      headers.set("x-team-pi-odie-audience", TEAM_PI_CODEX_AUDIENCE);
-      headers.set("x-team-pi-odie-timestamp", timestamp);
-      headers.set("x-team-pi-odie-user", user);
-      headers.set("x-team-pi-odie-signature",
-          `v1=${await hmacSha256Base64Url(transport.hmacSecret, canonical)}`);
-      networkController.signal.throwIfAborted();
-      return await streamTeamPiCodexResponse(await innerFetch(new Request(request.url, {
+      const response = await transport.binding.fetch(new Request(request.url, {
         method: "POST",
-        headers,
+        headers: privateCodexHeaders(transport.apiKey),
         body: bodyBytes,
+        redirect: "manual",
         signal: networkController.signal,
-      })));
+      }));
+      if (response.status >= 300 && response.status < 400) {
+        await response.body?.cancel();
+        throw new Error("Team PI Codex private egress does not follow redirects.");
+      }
+      return streamTeamPiCodexResponse(response);
     } catch (error) {
       cleanup();
       throw timeoutError ?? error;
@@ -638,7 +566,7 @@ function makeHandle(args: HandleArgs): ModelHandle {
             ? { "cf-aig-metadata": JSON.stringify(args.gatewayMetadata) }
             : {}),
       };
-      const fetch = args.fetchFactory?.(options.fetch);
+      const fetch = args.fetchFactory?.();
       const merged: SimpleStreamOptions = {
         // API defaults first, so an explicit per-call option can override them. `thinking: false`
         // replaces them with an explicit thinking-off request: for Anthropic pi sends
@@ -720,14 +648,13 @@ function getModelViaTeamPiCodex(
   const catalog = catalogCodexModel(config.model);
   const suggested = SUGGESTED_MODELS.openai[config.model];
   const window = modelTokenWindow(config, catalog);
-  const privateEgress = privateEgressEnabled(env);
   return makeHandle({
     model: {
       id: config.model,
       name: suggested?.name ?? catalog?.name ?? config.model,
       api: "openai-codex-responses",
       provider: "openai-codex",
-      baseUrl: privateEgress ? PRIVATE_CODEX_BASE_URL : env.TEAM_PI_CODEX_BASE_URL!,
+      baseUrl: PRIVATE_CODEX_BASE_URL,
       reasoning: catalog?.reasoning ?? true,
       input: catalog?.input ?? ["text", "image"],
       cost: suggested?.cost ?? catalog?.cost ?? ZERO_COST,
@@ -737,9 +664,8 @@ function getModelViaTeamPiCodex(
     },
     apiKey: SYNTHETIC_CODEX_API_KEY,
     teamPiCodex: true,
-    fetchFactory: downstream => makeTeamPiCodexFetch(initiator, privateEgress
-        ? { kind: "private", apiKey: env.CODEX_LB_API_KEY!, binding: env.CODEX_LB! }
-        : { kind: "relay", hmacSecret: env.TEAM_PI_CODEX_HMAC_SECRET! }, downstream, {}, env),
+    fetchFactory: () => makeTeamPiCodexFetch(initiator,
+        { apiKey: env.CODEX_LB_API_KEY!, binding: env.CODEX_LB! }, {}, env),
     sessionAffinity,
   });
 }

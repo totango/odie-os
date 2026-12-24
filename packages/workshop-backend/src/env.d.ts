@@ -32,18 +32,12 @@ declare global {
       // Note: outside gateway mode, Workers AI (provider "cloudflare") is BYOK like every other
       // provider -- the account ID and API token live in the user's model config, not in env.
 
-      // Optional deployment-provided Codex models routed through Team PI Codex. Both BASE_URL and
-      // HMAC_SECRET must be present to list/resolve these built-ins; MODELS defaults to
-      // "gpt-6-astra" when omitted. Explicit lists retain their configured order and first-model default.
-      // Team PI Codex relay prefix, e.g. https://team-pi-proxy.example.com/api/odie. The adapter appends
-      // /codex/responses.
-      TEAM_PI_CODEX_BASE_URL?: string;
-      TEAM_PI_CODEX_HMAC_SECRET?: string;
+      // Optional deployment-provided Codex models, sent to codex-lb over the CODEX_LB Workers VPC
+      // binding with the CODEX_LB_API_KEY bearer. Both must be present to list/resolve these
+      // built-ins; MODELS defaults to "gpt-6-astra" when omitted. Explicit lists retain their
+      // configured order and first-model default.
       TEAM_PI_CODEX_MODELS?: string;
       TEAM_PI_CODEX_ONLY?: string;
-      // "on" sends Team PI Codex models straight to codex-lb over the CODEX_LB Workers VPC binding
-      // with the CODEX_LB_API_KEY bearer; anything else keeps the signed relay above.
-      ODIE_PRIVATE_EGRESS?: string;
       CODEX_LB?: Fetcher;
       CODEX_LB_API_KEY?: string;
       CODING_SESSION_PI_RUNTIME_ENABLED?: string;

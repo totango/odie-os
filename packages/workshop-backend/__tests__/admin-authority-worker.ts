@@ -32,6 +32,13 @@ export class JarvisFenceVendor extends WorkerEntrypoint<Cloudflare.Env> {
   }
 }
 
+/** Stand-in for the CODEX_LB Workers VPC binding: forwards to this isolate's (stubbable) global fetch. */
+export class CodexLbFixture extends WorkerEntrypoint<Cloudflare.Env> {
+  override fetch(request: Request): Promise<Response> {
+    return fetch(request);
+  }
+}
+
 // Frozen old wire calls deliberately omit authorization; do not use upgraded wrappers here.
 class LegacyContextChild extends RpcTarget {
   constructor(private env: Cloudflare.Env) { super(); }
